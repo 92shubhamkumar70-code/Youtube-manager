@@ -262,7 +262,7 @@ export function OverviewPage({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-5 pl-[126px] sm:pl-0 sm:justify-end shrink-0">
+                    <div className="flex w-full items-center justify-between gap-4 border-t border-[#1E232D]/70 pt-2.5 sm:w-auto sm:justify-end sm:gap-5 sm:border-t-0 sm:pt-0 shrink-0">
                       <div className="text-left sm:text-right">
                         <div className="font-mono text-sm font-medium text-[#F1F3F6] tabular-nums">
                           {formatCompactNumber(video.views)}
@@ -275,7 +275,7 @@ export function OverviewPage({
                         </div>
                         <div className="text-[11px] text-[#768195]">CTR</div>
                       </div>
-                      <div className="hidden text-right md:block">
+                      <div className="text-left sm:text-right">
                         <div className="font-mono text-sm font-medium text-[#34D399] tabular-nums">
                           {video.avgPercentageViewed.toFixed(1)}%
                         </div>

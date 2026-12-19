@@ -1,5 +1,5 @@
-import { CheckSquare, Plus, Square } from 'lucide-react';
-import { useMemo, useState, type FormEvent } from 'react';
+import { CheckSquare, Plus, Square, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { DataStateBoundary } from '../components/ui/DataStateBoundary';
 import { DemoNotice } from '../components/ui/DemoNotice';
 import { Drawer } from '../components/ui/Drawer';
@@ -11,6 +11,10 @@ import type {
   ProductionStage,
   VideoFormat,
 } from '../types/domain';
+import {
+  createDefaultProductionChecklist,
+  createDefaultPublishChecklist,
+} from '../utils/checklists';
 import { formatMonthDay } from '../utils/format';
 
 interface StudioPageProps {
@@ -21,6 +25,7 @@ interface StudioPageProps {
   onSelectProject: (id: string | null) => void;
   onUpdateProject: (project: ContentProject) => void;
   onAddProject: (project: Omit<ContentProject, 'id' | 'isLocalDraft'>) => void;
+  onDeleteProject: (projectId: string) => void;
 }
 
 const STAGES: ProductionStage[] = [
@@ -40,10 +45,12 @@ export function StudioPage({
   onSelectProject,
   onUpdateProject,
   onAddProject,
+  onDeleteProject,
 }: StudioPageProps) {
   const [stageFilter, setStageFilter] = useState<'All' | ProductionStage>('All');
   const [layoutMode, setLayoutMode] = useState<'board' | 'list'>('list');
   const [createOpen, setCreateOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   // Create draft form
   const [newTitle, setNewTitle] = useState('');
@@ -51,6 +58,10 @@ export function StudioPage({
   const [newPillar, setNewPillar] = useState('Deep-Dive Systems');
   const [newDate, setNewDate] = useState('');
   const [newHook, setNewHook] = useState('');
+
+  useEffect(() => {
+    setConfirmDelete(false);
+  }, [selectedProjectId]);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === selectedProjectId) ?? null,
@@ -80,14 +91,8 @@ export function StudioPage({
       descriptionDraft: '',
       chaptersDraft: [],
       tags: [],
-      productionChecklist: [
-        { id: `p-${Date.now()}-1`, label: 'Finalize hook & core outline', done: false },
-        { id: `p-${Date.now()}-2`, label: 'Record A-roll & B-roll selects', done: false },
-      ],
-      publishChecklist: [
-        { id: `pub-${Date.now()}-1`, label: 'Primary & backup title written', done: false },
-        { id: `pub-${Date.now()}-2`, label: 'Thumbnail exported (1280×720)', done: false },
-      ],
+      productionChecklist: createDefaultProductionChecklist(),
+      publishChecklist: createDefaultPublishChecklist(),
     });
     setNewTitle('');
     setNewDate('');
@@ -203,7 +208,7 @@ export function StudioPage({
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-6 pl-[110px] sm:pl-0 shrink-0 text-xs">
+                      <div className="flex w-full items-center justify-between gap-6 border-t border-[#1E232D]/70 pt-2.5 sm:w-auto sm:border-t-0 sm:pt-0 shrink-0 text-xs">
                         <div className="text-left sm:text-right">
                           <div className="font-mono text-[#F1F3F6] tabular-nums">
                             {project.scheduledDate
@@ -282,6 +287,48 @@ export function StudioPage({
           activeProject
             ? `${activeProject.format} · ${activeProject.pillar} · Saved locally`
             : undefined
+        }
+        footer={
+          activeProject && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {confirmDelete ? (
+                <>
+                  <span className="text-xs text-[#F87171]">
+                    Delete this draft permanently?
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      className="min-h-[38px] rounded-lg border border-[#2F3645] px-3 py-1.5 text-xs text-[#A3ADBD] hover:bg-[#171B22] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDeleteProject(activeProject.id);
+                        setConfirmDelete(false);
+                        onSelectProject(null);
+                      }}
+                      className="min-h-[38px] rounded-lg bg-[#E5483A] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#D43D2F] cursor-pointer"
+                    >
+                      Confirm delete
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#3F2020] bg-[#1A1113] px-3 py-1.5 text-xs font-medium text-[#F87171] hover:bg-[#241619] cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Delete draft
+                </button>
+              )}
+            </div>
+          )
         }
       >
         {activeProject && (

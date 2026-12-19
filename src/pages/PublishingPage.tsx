@@ -112,8 +112,8 @@ export function PublishingPage({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-4 pl-[110px] sm:pl-0 shrink-0">
-                    <div className="w-32 sm:w-36">
+                  <div className="flex w-full items-center justify-between gap-4 border-t border-[#1E232D]/70 pt-2.5 sm:w-auto sm:border-t-0 sm:pt-0 shrink-0">
+                    <div className="flex-1 max-w-[200px] sm:w-36 sm:flex-none">
                       <div className="flex items-center justify-between text-xs">
                         <span className={isComplete ? 'text-[#34D399]' : 'text-[#A3ADBD]'}>
                           {isComplete ? 'Checklist done' : 'In prep'}

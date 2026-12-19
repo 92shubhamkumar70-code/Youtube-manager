@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell } from './components/layout/AppShell';
 import { NAV_ITEMS } from './components/layout/navigationConfig';
 import { AgentsPage } from './pages/AgentsPage';
@@ -25,6 +25,11 @@ import type {
   ResearchBrief,
   WorkspaceState,
 } from './types/domain';
+import {
+  createDefaultProductionChecklist,
+  createDefaultPublishChecklist,
+} from './utils/checklists';
+import { generateId } from './utils/id';
 
 function parseHashPage(): PageId {
   const hash = window.location.hash.replace(/^#\/?/, '').trim();
@@ -33,17 +38,37 @@ function parseHashPage(): PageId {
 }
 
 export default function App() {
+  const [initialLoad] = useState(() => loadWorkspaceState());
   const [activePage, setActivePage] = useState<PageId>(() => parseHashPage());
-  const [workspace, setWorkspace] = useState<WorkspaceState>(() =>
-    loadWorkspaceState(),
+  const [workspace, setWorkspace] = useState<WorkspaceState>(initialLoad.state);
+  const [storageWarning, setStorageWarning] = useState<string | null>(
+    initialLoad.warning,
   );
   const [viewState, setViewState] = useState<DataViewState>('populated');
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
 
-  // Sync workspace state to localStorage repository
+  // Prevent silently overwriting corrupt/recoverable localStorage data until the
+  // user makes an explicit edit, imports a backup, or resets demo data.
+  const preserveRawRef = useRef<boolean>(initialLoad.preserveRawStorage);
+  const hasMountedRef = useRef(false);
+
   useEffect(() => {
-    saveWorkspaceState(workspace);
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
+    }
+    if (preserveRawRef.current) {
+      return;
+    }
+    const result = saveWorkspaceState(workspace);
+    if (!result.ok) {
+      setStorageWarning(result.error);
+    }
   }, [workspace]);
+
+  const markUserMutation = useCallback(() => {
+    preserveRawRef.current = false;
+  }, []);
 
   // Keep hash navigation synchronized with browser Back/Forward
   useEffect(() => {
@@ -70,22 +95,31 @@ export default function App() {
     [handleNavigate],
   );
 
-  const handleUpdateProfile = useCallback((profile: CreatorProfile) => {
-    setWorkspace((prev) => ({ ...prev, profile }));
-  }, []);
+  const handleUpdateProfile = useCallback(
+    (profile: CreatorProfile) => {
+      markUserMutation();
+      setWorkspace((prev) => ({ ...prev, profile }));
+    },
+    [markUserMutation],
+  );
 
-  const handleUpdateProject = useCallback((updated: ContentProject) => {
-    setWorkspace((prev) => ({
-      ...prev,
-      projects: prev.projects.map((p) => (p.id === updated.id ? updated : p)),
-    }));
-  }, []);
+  const handleUpdateProject = useCallback(
+    (updated: ContentProject) => {
+      markUserMutation();
+      setWorkspace((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => (p.id === updated.id ? updated : p)),
+      }));
+    },
+    [markUserMutation],
+  );
 
   const handleAddProject = useCallback(
     (project: Omit<ContentProject, 'id' | 'isLocalDraft'>) => {
+      markUserMutation();
       const created: ContentProject = {
         ...project,
-        id: `prj-local-${Date.now()}`,
+        id: generateId('prj'),
         isLocalDraft: true,
       };
       setWorkspace((prev) => ({
@@ -94,15 +128,28 @@ export default function App() {
       }));
       setSelectedProjectId(created.id);
     },
-    [],
+    [markUserMutation],
+  );
+
+  const handleDeleteProject = useCallback(
+    (projectId: string) => {
+      markUserMutation();
+      setWorkspace((prev) => ({
+        ...prev,
+        projects: prev.projects.filter((p) => p.id !== projectId),
+      }));
+      setSelectedProjectId((current) => (current === projectId ? null : current));
+    },
+    [markUserMutation],
   );
 
   const handleAddBrief = useCallback(
     (brief: Omit<ResearchBrief, 'id' | 'savedAt' | 'isLocalDraft'>) => {
+      markUserMutation();
       const todayIso = new Date().toISOString().slice(0, 10);
       const created: ResearchBrief = {
         ...brief,
-        id: `res-local-${Date.now()}`,
+        id: generateId('res'),
         savedAt: todayIso,
         isLocalDraft: true,
       };
@@ -111,13 +158,25 @@ export default function App() {
         researchBriefs: [created, ...prev.researchBriefs],
       }));
     },
-    [],
+    [markUserMutation],
+  );
+
+  const handleDeleteBrief = useCallback(
+    (briefId: string) => {
+      markUserMutation();
+      setWorkspace((prev) => ({
+        ...prev,
+        researchBriefs: prev.researchBriefs.filter((b) => b.id !== briefId),
+      }));
+    },
+    [markUserMutation],
   );
 
   const handlePromoteBriefToStudio = useCallback(
     (brief: ResearchBrief) => {
+      markUserMutation();
       const created: ContentProject = {
-        id: `prj-from-${Date.now()}`,
+        id: generateId('prj'),
         title: brief.title,
         alternateTitle: '',
         format: brief.category === 'Shorts' ? 'Short' : 'Long-form',
@@ -141,14 +200,11 @@ export default function App() {
         descriptionDraft: brief.notes,
         chaptersDraft: [],
         tags: brief.keywordHints,
-        productionChecklist: [
-          { id: `p-${Date.now()}-1`, label: 'Draft hook & visual beats', done: false },
-          { id: `p-${Date.now()}-2`, label: 'Record A-roll & demo clips', done: false },
-        ],
-        publishChecklist: [
-          { id: `pub-${Date.now()}-1`, label: 'Primary & backup title written', done: false },
-          { id: `pub-${Date.now()}-2`, label: 'Thumbnail exported (1280×720)', done: false },
-        ],
+        productionChecklist: createDefaultProductionChecklist([
+          'Draft hook & visual beats',
+          'Record A-roll & demo clips',
+        ]),
+        publishChecklist: createDefaultPublishChecklist(),
         isLocalDraft: true,
       };
       setWorkspace((prev) => ({
@@ -158,24 +214,29 @@ export default function App() {
       setSelectedProjectId(created.id);
       handleNavigate('studio');
     },
-    [handleNavigate],
+    [handleNavigate, markUserMutation],
   );
 
-  const handleToggleMilestone = useCallback((milestoneId: string) => {
-    setWorkspace((prev) => ({
-      ...prev,
-      milestones: prev.milestones.map((m) =>
-        m.id === milestoneId ? { ...m, done: !m.done } : m,
-      ),
-    }));
-  }, []);
+  const handleToggleMilestone = useCallback(
+    (milestoneId: string) => {
+      markUserMutation();
+      setWorkspace((prev) => ({
+        ...prev,
+        milestones: prev.milestones.map((m) =>
+          m.id === milestoneId ? { ...m, done: !m.done } : m,
+        ),
+      }));
+    },
+    [markUserMutation],
+  );
 
   const handleAddLearningNote = useCallback(
     (note: Omit<LearningNote, 'id' | 'createdAt' | 'isLocalDraft'>) => {
+      markUserMutation();
       const todayIso = new Date().toISOString().slice(0, 10);
       const created: LearningNote = {
         ...note,
-        id: `ln-local-${Date.now()}`,
+        id: generateId('ln'),
         createdAt: todayIso,
         isLocalDraft: true,
       };
@@ -184,22 +245,48 @@ export default function App() {
         learningNotes: [created, ...prev.learningNotes],
       }));
     },
-    [],
+    [markUserMutation],
   );
 
-  const handleToggleAgentPlan = useCallback((agentId: string) => {
-    setWorkspace((prev) => ({
-      ...prev,
-      agentPlans: {
-        ...prev.agentPlans,
-        [agentId]: !prev.agentPlans[agentId],
-      },
-    }));
+  const handleDeleteLearningNote = useCallback(
+    (noteId: string) => {
+      markUserMutation();
+      setWorkspace((prev) => ({
+        ...prev,
+        learningNotes: prev.learningNotes.filter((n) => n.id !== noteId),
+      }));
+    },
+    [markUserMutation],
+  );
+
+  const handleToggleAgentPlan = useCallback(
+    (agentId: string) => {
+      markUserMutation();
+      setWorkspace((prev) => ({
+        ...prev,
+        agentPlans: {
+          ...prev.agentPlans,
+          [agentId]: !prev.agentPlans[agentId],
+        },
+      }));
+    },
+    [markUserMutation],
+  );
+
+  const handleImportWorkspace = useCallback((imported: WorkspaceState) => {
+    preserveRawRef.current = false;
+    setWorkspace(imported);
+    const saveResult = saveWorkspaceState(imported);
+    setStorageWarning(saveResult.ok ? null : saveResult.error);
+    setSelectedProjectId(null);
+    setViewState('populated');
   }, []);
 
   const handleResetAllDemoData = useCallback(() => {
-    const fresh = resetWorkspaceState();
+    preserveRawRef.current = false;
+    const { state: fresh, storageError } = resetWorkspaceState();
     setWorkspace(fresh);
+    setStorageWarning(storageError);
     setViewState('populated');
     setSelectedProjectId(null);
   }, []);
@@ -221,6 +308,8 @@ export default function App() {
       onNavigate={handleNavigate}
       profile={workspace.profile}
       headerAction={headerAction}
+      storageWarning={storageWarning}
+      onDismissStorageWarning={() => setStorageWarning(null)}
     >
       {activePage === 'overview' && (
         <OverviewPage
@@ -245,6 +334,7 @@ export default function App() {
           viewState={viewState}
           onResetViewState={() => setViewState('populated')}
           onAddBrief={handleAddBrief}
+          onDeleteBrief={handleDeleteBrief}
           onPromoteToStudio={handlePromoteBriefToStudio}
         />
       )}
@@ -268,6 +358,7 @@ export default function App() {
           onSelectProject={setSelectedProjectId}
           onUpdateProject={handleUpdateProject}
           onAddProject={handleAddProject}
+          onDeleteProject={handleDeleteProject}
         />
       )}
 
@@ -304,15 +395,18 @@ export default function App() {
           viewState={viewState}
           onResetViewState={() => setViewState('populated')}
           onAddNote={handleAddLearningNote}
+          onDeleteNote={handleDeleteLearningNote}
         />
       )}
 
       {activePage === 'settings' && (
         <SettingsPage
           profile={workspace.profile}
+          workspace={workspace}
           viewState={viewState}
           onChangeViewState={setViewState}
           onUpdateProfile={handleUpdateProfile}
+          onImportWorkspace={handleImportWorkspace}
           onResetAllDemoData={handleResetAllDemoData}
         />
       )}

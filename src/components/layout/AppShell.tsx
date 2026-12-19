@@ -1,6 +1,7 @@
-import { Menu, MoreHorizontal, X } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { AlertTriangle, Menu, MoreHorizontal, X } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { CreatorProfile, PageId } from '../../types/domain';
+import { Avatar } from '../ui/Avatar';
 import {
   getNavItem,
   MOBILE_PRIMARY_TABS,
@@ -13,6 +14,8 @@ interface AppShellProps {
   onNavigate: (page: PageId) => void;
   profile: CreatorProfile;
   headerAction?: ReactNode;
+  storageWarning?: string | null;
+  onDismissStorageWarning?: () => void;
   children: ReactNode;
 }
 
@@ -21,11 +24,29 @@ export function AppShell({
   onNavigate,
   profile,
   headerAction,
+  storageWarning,
+  onDismissStorageWarning,
   children,
 }: AppShellProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const currentItem = getNavItem(activePage);
   const isMoreActive = !MOBILE_PRIMARY_TABS.includes(activePage);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileMenuOpen(false);
+      }
+    };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [mobileMenuOpen]);
 
   const handleSelectPage = (page: PageId) => {
     onNavigate(page);
@@ -98,11 +119,10 @@ export function AppShell({
             onClick={() => handleSelectPage('settings')}
             className="flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-[#12151B] focus-visible:outline-2 focus-visible:outline-[#E5483A] cursor-pointer"
           >
-            <img
+            <Avatar
               src={profile.avatarUrl}
-              alt={profile.displayName}
-              referrerPolicy="no-referrer"
-              className="h-9 w-9 shrink-0 rounded-full border border-[#232833] object-cover"
+              name={profile.displayName}
+              sizeClass="h-9 w-9 text-xs"
             />
             <div className="min-w-0">
               <div className="truncate text-sm font-medium text-[#F1F3F6]">
@@ -148,13 +168,12 @@ export function AppShell({
               type="button"
               onClick={() => handleSelectPage('settings')}
               aria-label="Open workspace settings"
-              className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full border border-[#232833] transition-colors hover:border-[#3A4354] lg:hidden cursor-pointer"
+              className="flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:opacity-90 lg:hidden cursor-pointer"
             >
-              <img
+              <Avatar
                 src={profile.avatarUrl}
-                alt={profile.displayName}
-                referrerPolicy="no-referrer"
-                className="h-full w-full object-cover"
+                name={profile.displayName}
+                sizeClass="h-9 w-9 text-xs"
               />
             </button>
           </div>
@@ -162,6 +181,27 @@ export function AppShell({
 
         {/* Page Viewport */}
         <main className="mx-auto w-full max-w-[1360px] flex-1 px-4 pt-5 pb-24 sm:px-6 sm:pt-6 lg:px-8 lg:pb-12">
+          {storageWarning && (
+            <div
+              role="status"
+              className="mb-5 flex items-start justify-between gap-3 rounded-lg border border-[#4A381C] bg-[#1A1610] px-4 py-3 text-xs text-[#FCD34D]"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <p className="leading-relaxed">{storageWarning}</p>
+              </div>
+              {onDismissStorageWarning && (
+                <button
+                  type="button"
+                  onClick={onDismissStorageWarning}
+                  aria-label="Dismiss storage warning"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[#FCD34D] hover:bg-white/10 cursor-pointer"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
           {children}
         </main>
       </div>

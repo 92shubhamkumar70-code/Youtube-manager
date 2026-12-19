@@ -27,6 +27,16 @@ export function CalendarPage({
   const [cursorMonth, setCursorMonth] = useState(11); // 0-indexed (11 = December)
   const [formatFilter, setFormatFilter] = useState<'All' | VideoFormat>('All');
   const [viewMode, setViewMode] = useState<'month' | 'agenda'>('month');
+  const [agendaScope, setAgendaScope] = useState<'month' | 'all'>('month');
+
+  const todayIso = useMemo(() => {
+    const now = new Date();
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    return `${now.getFullYear()}-${mm}-${dd}`;
+  }, []);
+
+  const selectedMonthPrefix = `${cursorYear}-${String(cursorMonth + 1).padStart(2, '0')}`;
 
   const monthLabel = new Date(cursorYear, cursorMonth, 1).toLocaleDateString('en-US', {
     month: 'long',
@@ -44,6 +54,13 @@ export function CalendarPage({
       .filter((p) => p.scheduledDate !== null)
       .sort((a, b) => (a.scheduledDate ?? '').localeCompare(b.scheduledDate ?? ''));
   }, [filteredProjects]);
+
+  const agendaProjects = useMemo(() => {
+    if (agendaScope === 'all') return scheduledProjects;
+    return scheduledProjects.filter(
+      (p) => p.scheduledDate !== null && p.scheduledDate.startsWith(selectedMonthPrefix),
+    );
+  }, [agendaScope, scheduledProjects, selectedMonthPrefix]);
 
   const backlogProjects = useMemo(() => {
     return filteredProjects.filter((p) => p.scheduledDate === null);
@@ -137,17 +154,30 @@ export function CalendarPage({
       >
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <SegmentedControl
-              ariaLabel="Filter calendar by format"
-              value={formatFilter}
-              onChange={setFormatFilter}
-              options={[
-                { value: 'All', label: 'All formats' },
-                { value: 'Long-form', label: 'Long-form' },
-                { value: 'Short', label: 'Shorts' },
-                { value: 'Live', label: 'Live' },
-              ]}
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <SegmentedControl
+                ariaLabel="Filter calendar by format"
+                value={formatFilter}
+                onChange={setFormatFilter}
+                options={[
+                  { value: 'All', label: 'All formats' },
+                  { value: 'Long-form', label: 'Long-form' },
+                  { value: 'Short', label: 'Shorts' },
+                  { value: 'Live', label: 'Live' },
+                ]}
+              />
+              <div className={viewMode === 'agenda' ? 'inline-flex' : 'inline-flex md:hidden'}>
+                <SegmentedControl
+                  ariaLabel="Agenda date scope"
+                  value={agendaScope}
+                  onChange={setAgendaScope}
+                  options={[
+                    { value: 'month', label: 'This month' },
+                    { value: 'all', label: 'All scheduled' },
+                  ]}
+                />
+              </div>
+            </div>
             <SegmentedControl
               ariaLabel="Calendar display mode"
               value={viewMode}
@@ -178,7 +208,7 @@ export function CalendarPage({
                     const dayItems = cell.isoDate
                       ? projectsByDate.get(cell.isoDate) ?? []
                       : [];
-                    const isTodayDemo = cell.isoDate === '2026-12-19';
+                    const isToday = cell.isoDate === todayIso;
                     return (
                       <div
                         key={idx}
@@ -188,7 +218,7 @@ export function CalendarPage({
                           <>
                             <div
                               className={`inline-flex h-6 w-6 items-center justify-center rounded-md font-mono text-xs tabular-nums ${
-                                isTodayDemo
+                                isToday
                                   ? 'bg-[#E5483A] font-semibold text-white'
                                   : 'text-[#768195]'
                               }`}
@@ -222,12 +252,25 @@ export function CalendarPage({
 
               {/* Mobile fallback agenda automatically shown under md */}
               <div className="md:hidden rounded-xl border border-[#232833] bg-[#12151B] divide-y divide-[#1E232D]">
-                {scheduledProjects.length === 0 ? (
-                  <p className="p-6 text-center text-sm text-[#768195]">
-                    No scheduled uploads match this filter.
-                  </p>
+                {agendaProjects.length === 0 ? (
+                  <div className="p-6 text-center space-y-2">
+                    <p className="text-sm text-[#768195]">
+                      {agendaScope === 'month'
+                        ? `No uploads scheduled in ${monthLabel}.`
+                        : 'No scheduled uploads match this filter.'}
+                    </p>
+                    {agendaScope === 'month' && scheduledProjects.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setAgendaScope('all')}
+                        className="min-h-[38px] text-xs font-medium text-[#E5483A] hover:underline cursor-pointer"
+                      >
+                        Show all {scheduledProjects.length} scheduled
+                      </button>
+                    )}
+                  </div>
                 ) : (
-                  scheduledProjects.map((item) => (
+                  agendaProjects.map((item) => (
                     <button
                       key={item.id}
                       type="button"
@@ -252,20 +295,33 @@ export function CalendarPage({
             </>
           ) : (
             <div className="rounded-xl border border-[#232833] bg-[#12151B] divide-y divide-[#1E232D]">
-              {scheduledProjects.length === 0 ? (
-                <p className="p-8 text-center text-sm text-[#768195]">
-                  No scheduled uploads match this filter.
-                </p>
+              {agendaProjects.length === 0 ? (
+                <div className="p-8 text-center space-y-2">
+                  <p className="text-sm text-[#768195]">
+                    {agendaScope === 'month'
+                      ? `No uploads scheduled in ${monthLabel}.`
+                      : 'No scheduled uploads match this filter.'}
+                  </p>
+                  {agendaScope === 'month' && scheduledProjects.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setAgendaScope('all')}
+                      className="min-h-[38px] text-xs font-medium text-[#E5483A] hover:underline cursor-pointer"
+                    >
+                      Show all {scheduledProjects.length} scheduled
+                    </button>
+                  )}
+                </div>
               ) : (
-                scheduledProjects.map((item) => (
+                agendaProjects.map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => onOpenProject(item.id)}
                     className="flex w-full flex-col gap-2 p-4 text-left transition-colors hover:bg-[#171B22] sm:flex-row sm:items-center sm:justify-between cursor-pointer"
                   >
-                    <div className="flex items-start gap-4 min-w-0">
-                      <span className="w-20 shrink-0 font-mono text-xs font-medium text-[#E5483A] tabular-nums pt-0.5">
+                    <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:gap-4 min-w-0">
+                      <span className="sm:w-20 shrink-0 font-mono text-xs font-medium text-[#E5483A] tabular-nums sm:pt-0.5">
                         {item.scheduledDate ? formatMonthDay(item.scheduledDate) : ''}
                       </span>
                       <div className="min-w-0">
@@ -277,7 +333,7 @@ export function CalendarPage({
                         </div>
                       </div>
                     </div>
-                    <span className="pl-24 sm:pl-0 text-xs text-[#A3ADBD] shrink-0">
+                    <span className="text-xs text-[#A3ADBD] shrink-0">
                       {item.stage}
                     </span>
                   </button>

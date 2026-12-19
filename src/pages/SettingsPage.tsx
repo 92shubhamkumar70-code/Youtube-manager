@@ -1,15 +1,23 @@
-import { Check, RotateCcw } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { AlertCircle, Check, Download, RotateCcw, Upload } from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Avatar } from '../components/ui/Avatar';
 import { SectionHeader } from '../components/ui/SectionHeader';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
-import { FUTURE_BACKEND_SCHEMA } from '../services/workspaceRepository';
-import type { CreatorProfile, DataViewState } from '../types/domain';
+import {
+  exportWorkspaceJson,
+  FUTURE_BACKEND_SCHEMA,
+  validateImportedWorkspaceJson,
+  type ImportSummary,
+} from '../services/workspaceRepository';
+import type { CreatorProfile, DataViewState, WorkspaceState } from '../types/domain';
 
 interface SettingsPageProps {
   profile: CreatorProfile;
+  workspace: WorkspaceState;
   viewState: DataViewState;
   onChangeViewState: (state: DataViewState) => void;
   onUpdateProfile: (profile: CreatorProfile) => void;
+  onImportWorkspace: (state: WorkspaceState) => void;
   onResetAllDemoData: () => void;
 }
 
@@ -43,9 +51,11 @@ const INTEGRATIONS_PLAN = [
 
 export function SettingsPage({
   profile,
+  workspace,
   viewState,
   onChangeViewState,
   onUpdateProfile,
+  onImportWorkspace,
   onResetAllDemoData,
 }: SettingsPageProps) {
   const [displayName, setDisplayName] = useState(profile.displayName);
@@ -56,6 +66,19 @@ export function SettingsPage({
   const [savedBanner, setSavedBanner] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
 
+  // Backup export/import state
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importSuccess, setImportSuccess] = useState<string | null>(null);
+  const [pendingImport, setPendingImport] = useState<{
+    fileName: string;
+    state: WorkspaceState;
+    summary: ImportSummary;
+    exportedAt: string | null;
+  } | null>(null);
+
+  const savedTimerRef = useRef<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   useEffect(() => {
     setDisplayName(profile.displayName);
     setHandle(profile.handle);
@@ -63,6 +86,14 @@ export function SettingsPage({
     setWeeklyTarget(profile.weeklyTarget);
     setAudienceGoal(profile.audienceGoal);
   }, [profile]);
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current !== null) {
+        window.clearTimeout(savedTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleSaveProfile = (e: FormEvent) => {
     e.preventDefault();
@@ -75,13 +106,74 @@ export function SettingsPage({
       audienceGoal: audienceGoal.trim() || profile.audienceGoal,
     });
     setSavedBanner(true);
-    window.setTimeout(() => setSavedBanner(false), 2600);
+    if (savedTimerRef.current !== null) {
+      window.clearTimeout(savedTimerRef.current);
+    }
+    savedTimerRef.current = window.setTimeout(() => {
+      setSavedBanner(false);
+      savedTimerRef.current = null;
+    }, 2600);
+  };
+
+  const handleExportJson = () => {
+    const json = exportWorkspaceJson(workspace);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `youtube-ai-growth-partner-backup-${dateStamp}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    setImportError(null);
+    setImportSuccess('Backup JSON downloaded.');
+  };
+
+  const handleImportFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    // Reset input so selecting the same filename again still triggers onChange
+    event.target.value = '';
+    if (!file) return;
+
+    setImportSuccess(null);
+    setImportError(null);
+    setPendingImport(null);
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = typeof reader.result === 'string' ? reader.result : '';
+      const result = validateImportedWorkspaceJson(content);
+      if (!result.ok) {
+        setImportError(result.error);
+        return;
+      }
+      setPendingImport({
+        fileName: file.name,
+        state: result.state,
+        summary: result.summary,
+        exportedAt: result.exportedAt,
+      });
+    };
+    reader.onerror = () => {
+      setImportError('Could not read the selected file. Your current workspace was not changed.');
+    };
+    reader.readAsText(file);
+  };
+
+  const handleConfirmImport = () => {
+    if (!pendingImport) return;
+    onImportWorkspace(pendingImport.state);
+    setPendingImport(null);
+    setImportError(null);
+    setImportSuccess('Workspace backup imported and saved locally.');
   };
 
   return (
     <div className="space-y-8">
       <p className="text-sm text-[#A3ADBD]">
-        Manage local creator preferences, inspect loading/empty/error UI states, and review the Phase 2 backend architecture plan.
+        Manage local creator preferences, back up or restore your workspace JSON, test view states, and review the Phase 2 backend architecture plan.
       </p>
 
       {/* Profile Preferences */}
@@ -93,11 +185,11 @@ export function SettingsPage({
 
         <form onSubmit={handleSaveProfile} className="mt-5 space-y-4">
           <div className="flex items-center gap-4 pb-2">
-            <img
+            <Avatar
               src={profile.avatarUrl}
-              alt={profile.displayName}
-              referrerPolicy="no-referrer"
-              className="h-14 w-14 rounded-full border border-[#2F3645] object-cover"
+              name={profile.displayName}
+              sizeClass="h-14 w-14 text-base"
+              borderClass="border-[#2F3645]"
             />
             <div className="text-xs text-[#768195]">
               Single-creator command center · Personal workspace
@@ -183,6 +275,111 @@ export function SettingsPage({
         </form>
       </section>
 
+      {/* Local Data Backup (JSON Export / Import) */}
+      <section className="rounded-xl border border-[#232833] bg-[#12151B] p-5 sm:p-6 space-y-5">
+        <SectionHeader
+          title="Local backup & restore"
+          description="Export your local workspace as a JSON file or restore from a validated backup before switching devices or clearing browser storage."
+        />
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={handleExportJson}
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-[#F1F3F6] px-4 py-2 text-xs sm:text-sm font-medium text-[#0B0D10] transition-colors hover:bg-white cursor-pointer"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            Export JSON backup
+          </button>
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-[#2F3645] bg-[#171B22] px-4 py-2 text-xs sm:text-sm font-medium text-[#F1F3F6] transition-colors hover:bg-[#1C212A] cursor-pointer"
+          >
+            <Upload className="h-4 w-4" aria-hidden="true" />
+            Import JSON backup
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleImportFileChange}
+            className="hidden"
+            aria-label="Import workspace JSON backup file"
+          />
+        </div>
+
+        {importError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-lg border border-[#3F2020] bg-[#1A1113] px-4 py-3 text-xs text-[#F87171]"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <p className="leading-relaxed">{importError}</p>
+          </div>
+        )}
+
+        {importSuccess && (
+          <div
+            role="status"
+            className="flex items-center gap-2 text-xs text-[#34D399]"
+          >
+            <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{importSuccess}</span>
+          </div>
+        )}
+
+        {pendingImport && (
+          <div className="rounded-lg border border-[#2F3645] bg-[#0F1217] p-4 space-y-3">
+            <div>
+              <h3 className="text-sm font-semibold text-[#F1F3F6]">
+                Confirm workspace replacement
+              </h3>
+              <p className="mt-1 text-xs text-[#A3ADBD] leading-relaxed">
+                Validated <span className="font-mono text-[#F1F3F6]">{pendingImport.fileName}</span>
+                {pendingImport.exportedAt
+                  ? ` (exported ${pendingImport.exportedAt.slice(0, 10)})`
+                  : ''}
+                . Replacing your current workspace will load{' '}
+                <span className="font-mono text-[#F1F3F6]">
+                  {pendingImport.summary.projectsCount}
+                </span>{' '}
+                drafts,{' '}
+                <span className="font-mono text-[#F1F3F6]">
+                  {pendingImport.summary.researchBriefsCount}
+                </span>{' '}
+                briefs,{' '}
+                <span className="font-mono text-[#F1F3F6]">
+                  {pendingImport.summary.milestonesCount}
+                </span>{' '}
+                milestones, and{' '}
+                <span className="font-mono text-[#F1F3F6]">
+                  {pendingImport.summary.learningNotesCount}
+                </span>{' '}
+                notes.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleConfirmImport}
+                className="min-h-[40px] rounded-lg bg-[#E5483A] px-4 py-2 text-xs font-medium text-white hover:bg-[#D43D2F] cursor-pointer"
+              >
+                Replace current workspace
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingImport(null)}
+                className="min-h-[40px] rounded-lg border border-[#2F3645] px-4 py-2 text-xs text-[#A3ADBD] hover:bg-[#171B22] cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
       {/* View State Preview & Reset */}
       <section className="rounded-xl border border-[#232833] bg-[#12151B] p-5 sm:p-6 space-y-5">
         <SectionHeader
@@ -212,7 +409,6 @@ export function SettingsPage({
                   type="button"
                   onClick={() => {
                     onResetAllDemoData();
-                    setDisplayName(profile.displayName);
                     setConfirmReset(false);
                   }}
                   className="min-h-[40px] rounded-lg bg-[#E5483A] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#D43D2F] cursor-pointer"

@@ -1,4 +1,4 @@
-import { Plus, Search } from 'lucide-react';
+import { Plus, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import { DataStateBoundary } from '../components/ui/DataStateBoundary';
 import { DemoNotice } from '../components/ui/DemoNotice';
@@ -14,6 +14,7 @@ interface LearningPageProps {
   viewState: DataViewState;
   onResetViewState: () => void;
   onAddNote: (note: Omit<LearningNote, 'id' | 'createdAt' | 'isLocalDraft'>) => void;
+  onDeleteNote: (noteId: string) => void;
 }
 
 type CategoryFilter = 'All' | LearningNote['category'];
@@ -23,10 +24,12 @@ export function LearningPage({
   viewState,
   onResetViewState,
   onAddNote,
+  onDeleteNote,
 }: LearningPageProps) {
   const [category, setCategory] = useState<CategoryFilter>('All');
   const [query, setQuery] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const [title, setTitle] = useState('');
   const [newCategory, setNewCategory] = useState<LearningNote['category']>('Hook Patterns');
@@ -194,9 +197,40 @@ export function LearningPage({
                         {note.observation}
                       </p>
                     </div>
-                    <p className="mt-4 border-t border-[#1E232D] pt-3 text-[11px] text-[#768195]">
-                      {note.evidenceContext}
-                    </p>
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#1E232D] pt-3 text-[11px] text-[#768195]">
+                      <p className="min-w-0 flex-1">{note.evidenceContext}</p>
+                      {confirmDeleteId === note.id ? (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="min-h-[32px] rounded border border-[#2F3645] px-2 py-1 text-[11px] text-[#A3ADBD] hover:bg-[#171B22] cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDeleteNote(note.id);
+                              setConfirmDeleteId(null);
+                            }}
+                            className="min-h-[32px] rounded bg-[#E5483A] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#D43D2F] cursor-pointer"
+                          >
+                            Confirm
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(note.id)}
+                          aria-label={`Delete note ${note.title}`}
+                          className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded px-2 py-1 text-[11px] text-[#768195] transition-colors hover:bg-[#1D1214] hover:text-[#F87171] cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          Delete
+                        </button>
+                      )}
+                    </div>
                   </article>
                 ))
               )}

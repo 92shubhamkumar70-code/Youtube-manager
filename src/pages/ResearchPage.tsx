@@ -1,5 +1,5 @@
-import { Plus, Search } from 'lucide-react';
-import { useMemo, useState, type FormEvent } from 'react';
+import { Plus, Search, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { DataStateBoundary } from '../components/ui/DataStateBoundary';
 import { DemoNotice } from '../components/ui/DemoNotice';
 import { Drawer } from '../components/ui/Drawer';
@@ -14,6 +14,7 @@ interface ResearchPageProps {
   viewState: DataViewState;
   onResetViewState: () => void;
   onAddBrief: (brief: Omit<ResearchBrief, 'id' | 'savedAt' | 'isLocalDraft'>) => void;
+  onDeleteBrief: (briefId: string) => void;
   onPromoteToStudio: (brief: ResearchBrief) => void;
 }
 
@@ -24,12 +25,18 @@ export function ResearchPage({
   viewState,
   onResetViewState,
   onAddBrief,
+  onDeleteBrief,
   onPromoteToStudio,
 }: ResearchPageProps) {
   const [category, setCategory] = useState<CategoryFilter>('All');
   const [query, setQuery] = useState('');
   const [selectedBrief, setSelectedBrief] = useState<ResearchBrief | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    setConfirmDelete(false);
+  }, [selectedBrief]);
 
   // Create form state
   const [title, setTitle] = useState('');
@@ -230,16 +237,54 @@ export function ResearchPage({
         }
         footer={
           selectedBrief && (
-            <button
-              type="button"
-              onClick={() => {
-                onPromoteToStudio(selectedBrief);
-                setSelectedBrief(null);
-              }}
-              className="w-full min-h-[44px] rounded-lg bg-[#F1F3F6] px-4 py-2.5 text-sm font-medium text-[#0B0D10] transition-colors hover:bg-white cursor-pointer"
-            >
-              Send to AI Video Studio as local draft
-            </button>
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={() => {
+                  onPromoteToStudio(selectedBrief);
+                  setSelectedBrief(null);
+                }}
+                className="w-full min-h-[44px] rounded-lg bg-[#F1F3F6] px-4 py-2.5 text-sm font-medium text-[#0B0D10] transition-colors hover:bg-white cursor-pointer"
+              >
+                Send to AI Video Studio as local draft
+              </button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {confirmDelete ? (
+                  <>
+                    <span className="text-xs text-[#F87171]">Delete this brief?</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDelete(false)}
+                        className="min-h-[38px] rounded-lg border border-[#2F3645] px-3 py-1.5 text-xs text-[#A3ADBD] hover:bg-[#171B22] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDeleteBrief(selectedBrief.id);
+                          setConfirmDelete(false);
+                          setSelectedBrief(null);
+                        }}
+                        className="min-h-[38px] rounded-lg bg-[#E5483A] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#D43D2F] cursor-pointer"
+                      >
+                        Confirm delete
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#3F2020] bg-[#1A1113] px-3 py-1.5 text-xs font-medium text-[#F87171] hover:bg-[#241619] cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Delete brief
+                  </button>
+                )}
+              </div>
+            </div>
           )
         }
       >
