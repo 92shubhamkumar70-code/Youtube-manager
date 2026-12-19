@@ -1,0 +1,532 @@
+import { CheckSquare, Plus, Square } from 'lucide-react';
+import { useMemo, useState, type FormEvent } from 'react';
+import { DataStateBoundary } from '../components/ui/DataStateBoundary';
+import { DemoNotice } from '../components/ui/DemoNotice';
+import { Drawer } from '../components/ui/Drawer';
+import { MediaThumb } from '../components/ui/MediaThumb';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
+import type {
+  ContentProject,
+  DataViewState,
+  ProductionStage,
+  VideoFormat,
+} from '../types/domain';
+import { formatMonthDay } from '../utils/format';
+
+interface StudioPageProps {
+  projects: ContentProject[];
+  viewState: DataViewState;
+  onResetViewState: () => void;
+  selectedProjectId: string | null;
+  onSelectProject: (id: string | null) => void;
+  onUpdateProject: (project: ContentProject) => void;
+  onAddProject: (project: Omit<ContentProject, 'id' | 'isLocalDraft'>) => void;
+}
+
+const STAGES: ProductionStage[] = [
+  'Idea',
+  'Scripting',
+  'Recording',
+  'Editing',
+  'Packaging',
+  'Ready',
+];
+
+export function StudioPage({
+  projects,
+  viewState,
+  onResetViewState,
+  selectedProjectId,
+  onSelectProject,
+  onUpdateProject,
+  onAddProject,
+}: StudioPageProps) {
+  const [stageFilter, setStageFilter] = useState<'All' | ProductionStage>('All');
+  const [layoutMode, setLayoutMode] = useState<'board' | 'list'>('list');
+  const [createOpen, setCreateOpen] = useState(false);
+
+  // Create draft form
+  const [newTitle, setNewTitle] = useState('');
+  const [newFormat, setNewFormat] = useState<VideoFormat>('Long-form');
+  const [newPillar, setNewPillar] = useState('Deep-Dive Systems');
+  const [newDate, setNewDate] = useState('');
+  const [newHook, setNewHook] = useState('');
+
+  const activeProject = useMemo(
+    () => projects.find((p) => p.id === selectedProjectId) ?? null,
+    [projects, selectedProjectId],
+  );
+
+  const visibleProjects = useMemo(() => {
+    if (stageFilter === 'All') return projects;
+    return projects.filter((p) => p.stage === stageFilter);
+  }, [projects, stageFilter]);
+
+  const handleCreate = (e: FormEvent) => {
+    e.preventDefault();
+    if (!newTitle.trim()) return;
+    onAddProject({
+      title: newTitle.trim(),
+      alternateTitle: '',
+      format: newFormat,
+      stage: 'Idea',
+      pillar: newPillar,
+      scheduledDate: newDate || null,
+      targetDuration: newFormat === 'Short' ? '0:45' : '10:00',
+      thumbTone: 'slate',
+      hookDraft: newHook.trim() || 'Draft opening hook here before scripting.',
+      outline: ['00:00 — Cold open proof frame', '01:00 — Main demonstration', 'Recap & next step'],
+      thumbnailConcept: 'Describe a single focal visual with strong lighting contrast.',
+      descriptionDraft: '',
+      chaptersDraft: [],
+      tags: [],
+      productionChecklist: [
+        { id: `p-${Date.now()}-1`, label: 'Finalize hook & core outline', done: false },
+        { id: `p-${Date.now()}-2`, label: 'Record A-roll & B-roll selects', done: false },
+      ],
+      publishChecklist: [
+        { id: `pub-${Date.now()}-1`, label: 'Primary & backup title written', done: false },
+        { id: `pub-${Date.now()}-2`, label: 'Thumbnail exported (1280×720)', done: false },
+      ],
+    });
+    setNewTitle('');
+    setNewDate('');
+    setNewHook('');
+    setCreateOpen(false);
+  };
+
+  const toggleChecklistItem = (project: ContentProject, itemId: string) => {
+    const updated = {
+      ...project,
+      productionChecklist: project.productionChecklist.map((item) =>
+        item.id === itemId ? { ...item, done: !item.done } : item,
+      ),
+    };
+    onUpdateProject(updated);
+  };
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-sm text-[#A3ADBD]">
+          Move video concepts from initial idea to ready-to-publish draft. All edits persist locally in Phase 1.
+        </p>
+        <button
+          type="button"
+          onClick={() => setCreateOpen(true)}
+          className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-[#F1F3F6] px-4 py-2 text-xs sm:text-sm font-medium text-[#0B0D10] transition-colors hover:bg-white whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          New video draft
+        </button>
+      </div>
+
+      <DemoNotice
+        message="AI script, hook, and thumbnail generation APIs are intentionally disconnected in Phase 1. Manage drafts and checklists locally."
+        compact
+      />
+
+      <DataStateBoundary
+        state={viewState}
+        emptyTitle="No studio projects yet"
+        emptyDescription="Create a new video draft or restore demo projects to explore the production workflow."
+        onEmptyAction={onResetViewState}
+        onRetry={onResetViewState}
+      >
+        <div className="space-y-6">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="overflow-x-auto pb-1">
+              <SegmentedControl
+                ariaLabel="Filter projects by stage"
+                value={stageFilter}
+                onChange={setStageFilter}
+                options={[
+                  { value: 'All', label: 'All' },
+                  ...STAGES.map((s) => ({ value: s, label: s })),
+                ]}
+              />
+            </div>
+
+            <SegmentedControl
+              ariaLabel="Studio layout"
+              value={layoutMode}
+              onChange={setLayoutMode}
+              options={[
+                { value: 'list', label: 'List view' },
+                { value: 'board', label: 'Pipeline board' },
+              ]}
+            />
+          </div>
+
+          {layoutMode === 'list' ? (
+            <div className="rounded-xl border border-[#232833] bg-[#12151B] divide-y divide-[#1E232D]">
+              {visibleProjects.length === 0 ? (
+                <div className="px-6 py-12 text-center text-sm text-[#768195]">
+                  No video drafts in the &ldquo;{stageFilter}&rdquo; stage yet.
+                </div>
+              ) : (
+                visibleProjects.map((project) => {
+                  const doneCount = project.productionChecklist.filter((c) => c.done).length;
+                  const totalCount = project.productionChecklist.length;
+                  return (
+                    <button
+                      key={project.id}
+                      type="button"
+                      onClick={() => onSelectProject(project.id)}
+                      className="flex w-full flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between text-left transition-colors hover:bg-[#171B22] cursor-pointer"
+                    >
+                      <div className="flex min-w-0 items-center gap-3.5">
+                        <MediaThumb
+                          src={project.thumbnailUrl}
+                          alt={project.title}
+                          tone={project.thumbTone}
+                          durationLabel={project.targetDuration}
+                          className="w-24 shrink-0 sm:w-28"
+                        />
+                        <div className="min-w-0">
+                          <div className="line-clamp-1 text-sm font-semibold text-[#F1F3F6]">
+                            {project.title}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-[#768195]">
+                            <span className="text-[#A3ADBD]">{project.stage}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{project.format}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{project.pillar}</span>
+                            {project.isLocalDraft && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-[#34D399]">Local draft</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-6 pl-[110px] sm:pl-0 shrink-0 text-xs">
+                        <div className="text-left sm:text-right">
+                          <div className="font-mono text-[#F1F3F6] tabular-nums">
+                            {project.scheduledDate
+                              ? formatMonthDay(project.scheduledDate)
+                              : 'Unscheduled'}
+                          </div>
+                          <div className="text-[11px] text-[#768195]">Target date</div>
+                        </div>
+                        <div className="text-left sm:text-right">
+                          <div className="font-mono text-[#F1F3F6] tabular-nums">
+                            {doneCount}/{totalCount}
+                          </div>
+                          <div className="text-[11px] text-[#768195]">Tasks done</div>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {STAGES.map((stage) => {
+                const items = projects.filter((p) => p.stage === stage);
+                return (
+                  <div
+                    key={stage}
+                    className="flex flex-col rounded-xl border border-[#232833] bg-[#12151B] p-4"
+                  >
+                    <div className="flex items-center justify-between pb-3 border-b border-[#1E232D]">
+                      <h3 className="text-sm font-semibold text-[#F1F3F6]">{stage}</h3>
+                      <span className="font-mono text-xs text-[#768195] tabular-nums">
+                        {items.length}
+                      </span>
+                    </div>
+                    <div className="mt-3 space-y-2.5">
+                      {items.length === 0 ? (
+                        <p className="py-4 text-xs text-[#768195]">No drafts here</p>
+                      ) : (
+                        items.map((project) => (
+                          <button
+                            key={project.id}
+                            type="button"
+                            onClick={() => onSelectProject(project.id)}
+                            className="w-full rounded-lg border border-[#232833] bg-[#171B22] p-3 text-left transition-colors hover:border-[#3A4354] cursor-pointer"
+                          >
+                            <div className="line-clamp-2 text-xs font-medium text-[#F1F3F6]">
+                              {project.title}
+                            </div>
+                            <div className="mt-2 flex items-center justify-between text-[11px] text-[#768195]">
+                              <span>{project.format}</span>
+                              <span className="font-mono tabular-nums">
+                                {project.scheduledDate
+                                  ? formatMonthDay(project.scheduledDate)
+                                  : 'Unscheduled'}
+                              </span>
+                            </div>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </DataStateBoundary>
+
+      {/* Project Editor Drawer */}
+      <Drawer
+        open={Boolean(activeProject)}
+        onClose={() => onSelectProject(null)}
+        title={activeProject?.title ?? ''}
+        subtitle={
+          activeProject
+            ? `${activeProject.format} · ${activeProject.pillar} · Saved locally`
+            : undefined
+        }
+      >
+        {activeProject && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="prj-stage" className="block text-xs font-medium text-[#A3ADBD]">
+                  Pipeline stage
+                </label>
+                <select
+                  id="prj-stage"
+                  value={activeProject.stage}
+                  onChange={(e) =>
+                    onUpdateProject({
+                      ...activeProject,
+                      stage: e.target.value as ProductionStage,
+                    })
+                  }
+                  className="mt-1.5 min-h-[40px] w-full rounded-lg border border-[#2F3645] bg-[#12151B] px-3 py-1.5 text-sm text-[#F1F3F6] focus:outline-none focus:ring-2 focus:ring-[#E5483A]"
+                >
+                  {STAGES.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="prj-date" className="block text-xs font-medium text-[#A3ADBD]">
+                  Scheduled date
+                </label>
+                <input
+                  id="prj-date"
+                  type="date"
+                  value={activeProject.scheduledDate ?? ''}
+                  onChange={(e) =>
+                    onUpdateProject({
+                      ...activeProject,
+                      scheduledDate: e.target.value || null,
+                    })
+                  }
+                  className="mt-1.5 min-h-[40px] w-full rounded-lg border border-[#2F3645] bg-[#12151B] px-3 py-1.5 text-sm text-[#F1F3F6] focus:outline-none focus:ring-2 focus:ring-[#E5483A]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="prj-title" className="block text-xs font-medium text-[#A3ADBD]">
+                Primary title
+              </label>
+              <input
+                id="prj-title"
+                value={activeProject.title}
+                onChange={(e) =>
+                  onUpdateProject({ ...activeProject, title: e.target.value })
+                }
+                className="mt-1.5 min-h-[40px] w-full rounded-lg border border-[#2F3645] bg-[#12151B] px-3 py-1.5 text-sm text-[#F1F3F6] focus:outline-none focus:ring-2 focus:ring-[#E5483A]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="prj-alt-title" className="block text-xs font-medium text-[#A3ADBD]">
+                Alternate title draft (A/B test)
+              </label>
+              <input
+                id="prj-alt-title"
+                value={activeProject.alternateTitle}
+                onChange={(e) =>
+                  onUpdateProject({ ...activeProject, alternateTitle: e.target.value })
+                }
+                placeholder="Write a second framing angle..."
+                className="mt-1.5 min-h-[40px] w-full rounded-lg border border-[#2F3645] bg-[#12151B] px-3 py-1.5 text-sm text-[#F1F3F6] placeholder-[#768195] focus:outline-none focus:ring-2 focus:ring-[#E5483A]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="prj-hook" className="block text-xs font-medium text-[#A3ADBD]">
+                Opening hook draft (first 15 seconds)
+              </label>
+              <textarea
+                id="prj-hook"
+                rows={3}
+                value={activeProject.hookDraft}
+                onChange={(e) =>
+                  onUpdateProject({ ...activeProject, hookDraft: e.target.value })
+                }
+                className="mt-1.5 w-full rounded-lg border border-[#2F3645] bg-[#12151B] px-3 py-2 text-sm text-[#F1F3F6] focus:outline-none focus:ring-2 focus:ring-[#E5483A]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="prj-thumb" className="block text-xs font-medium text-[#A3ADBD]">
+                Thumbnail concept
+              </label>
+              <textarea
+                id="prj-thumb"
+                rows={2}
+                value={activeProject.thumbnailConcept}
+                onChange={(e) =>
+                  onUpdateProject({
+                    ...activeProject,
+                    thumbnailConcept: e.target.value,
+                  })
+                }
+                className="mt-1.5 w-full rounded-lg border border-[#2F3645] bg-[#12151B] px-3 py-2 text-sm text-[#F1F3F6] focus:outline-none focus:ring-2 focus:ring-[#E5483A]"
+              />
+            </div>
+
+            <div>
+              <h3 className="text-xs font-medium text-[#A3ADBD]">Outline beats</h3>
+              <ul className="mt-2 space-y-1.5 rounded-lg border border-[#232833] bg-[#12151B] p-3 text-xs text-[#A3ADBD]">
+                {activeProject.outline.map((line, i) => (
+                  <li key={i} className="leading-relaxed">
+                    {line}
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div>
+              <h3 className="text-xs font-medium text-[#A3ADBD]">Production checklist</h3>
+              <div className="mt-2 divide-y divide-[#1E232D] rounded-lg border border-[#232833] bg-[#12151B]">
+                {activeProject.productionChecklist.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => toggleChecklistItem(activeProject, item.id)}
+                    className="flex w-full min-h-[44px] items-center gap-3 px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-[#171B22] cursor-pointer"
+                  >
+                    {item.done ? (
+                      <CheckSquare className="h-4 w-4 shrink-0 text-[#34D399]" aria-hidden="true" />
+                    ) : (
+                      <Square className="h-4 w-4 shrink-0 text-[#586275]" aria-hidden="true" />
+                    )}
+                    <span className={item.done ? 'line-through text-[#768195]' : 'text-[#F1F3F6]'}>
+                      {item.label}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </Drawer>
+
+      {/* New Project Drawer */}
+      <Drawer
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="New video draft"
+        subtitle="Creates a local draft in your browser (Phase 1)"
+      >
+        <form onSubmit={handleCreate} className="space-y-4">
+          <div>
+            <label htmlFor="np-title" className="block text-xs font-medium text-[#A3ADBD]">
+              Working title
+            </label>
+            <input
+              id="np-title"
+              required
+              value={newTitle}
+              onChange={(e) => setNewTitle(e.target.value)}
+              placeholder="e.g., How I Sound Treat a Small Desk Corner"
+              className="mt-1.5 min-h-[42px] w-full rounded-lg border border-[#2F3645] bg-[#12151B] px-3 py-2 text-sm text-[#F1F3F6] placeholder-[#768195] focus:outline-none focus:ring-2 focus:ring-[#E5483A]"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="np-format" className="block text-xs font-medium text-[#A3ADBD]">
+                Format
+              </label>
+              <select
+                id="np-format"
+                value={newFormat}
+                onChange={(e) => setNewFormat(e.target.value as VideoFormat)}
+                className="mt-1.5 min-h-[42px] w-full rounded-lg border border-[#2F3645] bg-[#12151B] px-3 py-2 text-sm text-[#F1F3F6] focus:outline-none focus:ring-2 focus:ring-[#E5483A]"
+              >
+                <option value="Long-form">Long-form</option>
+                <option value="Short">Short</option>
+                <option value="Live">Live</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="np-date" className="block text-xs font-medium text-[#A3ADBD]">
+                Target date (optional)
+              </label>
+              <input
+                id="np-date"
+                type="date"
+                value={newDate}
+                onChange={(e) => setNewDate(e.target.value)}
+                className="mt-1.5 min-h-[42px] w-full rounded-lg border border-[#2F3645] bg-[#12151B] px-3 py-2 text-sm text-[#F1F3F6] focus:outline-none focus:ring-2 focus:ring-[#E5483A]"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="np-pillar" className="block text-xs font-medium text-[#A3ADBD]">
+              Content pillar
+            </label>
+            <select
+              id="np-pillar"
+              value={newPillar}
+              onChange={(e) => setNewPillar(e.target.value)}
+              className="mt-1.5 min-h-[42px] w-full rounded-lg border border-[#2F3645] bg-[#12151B] px-3 py-2 text-sm text-[#F1F3F6] focus:outline-none focus:ring-2 focus:ring-[#E5483A]"
+            >
+              <option value="Deep-Dive Systems">Deep-Dive Systems</option>
+              <option value="Tool Breakdowns">Tool Breakdowns</option>
+              <option value="Creator Case Studies">Creator Case Studies</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="np-hook" className="block text-xs font-medium text-[#A3ADBD]">
+              Initial hook idea
+            </label>
+            <textarea
+              id="np-hook"
+              rows={3}
+              value={newHook}
+              onChange={(e) => setNewHook(e.target.value)}
+              placeholder="Opening line or visual proof frame..."
+              className="mt-1.5 w-full rounded-lg border border-[#2F3645] bg-[#12151B] px-3 py-2 text-sm text-[#F1F3F6] placeholder-[#768195] focus:outline-none focus:ring-2 focus:ring-[#E5483A]"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setCreateOpen(false)}
+              className="min-h-[42px] rounded-lg border border-[#2F3645] px-4 py-2 text-sm font-medium text-[#A3ADBD] hover:bg-[#171B22] hover:text-[#F1F3F6] cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="min-h-[42px] rounded-lg bg-[#F1F3F6] px-5 py-2 text-sm font-medium text-[#0B0D10] hover:bg-white cursor-pointer"
+            >
+              Create draft
+            </button>
+          </div>
+        </form>
+      </Drawer>
+    </div>
+  );
+}

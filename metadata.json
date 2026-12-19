@@ -1,0 +1,6 @@
+{
+  "name": "YouTube AI Growth Partner",
+  "description": "Personal YouTube creator command center for channel analytics, research, growth strategy, video production, scheduling, publishing, and performance learning.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
