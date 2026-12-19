@@ -15,6 +15,7 @@ interface AppShellProps {
   profile: CreatorProfile;
   userEmail?: string | null;
   headerAction?: ReactNode;
+  remoteStatusBanner?: ReactNode;
   storageWarning?: string | null;
   onDismissStorageWarning?: () => void;
   children: ReactNode;
@@ -26,6 +27,7 @@ export function AppShell({
   profile,
   userEmail,
   headerAction,
+  remoteStatusBanner,
   storageWarning,
   onDismissStorageWarning,
   children,
@@ -183,6 +185,7 @@ export function AppShell({
 
         {/* Page Viewport */}
         <main className="mx-auto w-full max-w-[1360px] flex-1 px-4 pt-5 pb-24 sm:px-6 sm:pt-6 lg:px-8 lg:pb-12">
+          {remoteStatusBanner}
           {storageWarning && (
             <div
               role="status"
