@@ -13,6 +13,7 @@ interface AppShellProps {
   activePage: PageId;
   onNavigate: (page: PageId) => void;
   profile: CreatorProfile;
+  userEmail?: string | null;
   headerAction?: ReactNode;
   storageWarning?: string | null;
   onDismissStorageWarning?: () => void;
@@ -23,6 +24,7 @@ export function AppShell({
   activePage,
   onNavigate,
   profile,
+  userEmail,
   headerAction,
   storageWarning,
   onDismissStorageWarning,
@@ -129,7 +131,7 @@ export function AppShell({
                 {profile.displayName}
               </div>
               <div className="truncate text-xs text-[#768195]">
-                Demo workspace · Phase 1
+                {userEmail ?? 'Local workspace · Phase 2.1'}
               </div>
             </div>
           </button>
@@ -267,7 +269,9 @@ export function AppShell({
                 <div className="font-display text-base font-semibold text-[#F1F3F6]">
                   YouTube AI Growth Partner
                 </div>
-                <div className="text-xs text-[#768195]">Demo workspace · Phase 1</div>
+                <div className="truncate text-xs text-[#768195]">
+                  {userEmail ?? 'Local workspace · Phase 2.1'}
+                </div>
               </div>
               <button
                 type="button"

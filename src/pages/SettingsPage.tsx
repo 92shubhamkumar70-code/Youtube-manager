@@ -1,8 +1,9 @@
-import { AlertCircle, Check, Download, RotateCcw, Upload } from 'lucide-react';
+import { AlertCircle, Check, Download, LogOut, RotateCcw, Upload } from 'lucide-react';
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Avatar } from '../components/ui/Avatar';
 import { SectionHeader } from '../components/ui/SectionHeader';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
+import type { AuthActionResult } from '../context/AuthContext';
 import {
   exportWorkspaceJson,
   FUTURE_BACKEND_SCHEMA,
@@ -15,6 +16,8 @@ interface SettingsPageProps {
   profile: CreatorProfile;
   workspace: WorkspaceState;
   viewState: DataViewState;
+  userEmail?: string | null;
+  onSignOut?: () => Promise<AuthActionResult>;
   onChangeViewState: (state: DataViewState) => void;
   onUpdateProfile: (profile: CreatorProfile) => void;
   onImportWorkspace: (state: WorkspaceState) => void;
@@ -53,6 +56,8 @@ export function SettingsPage({
   profile,
   workspace,
   viewState,
+  userEmail,
+  onSignOut,
   onChangeViewState,
   onUpdateProfile,
   onImportWorkspace,
@@ -65,6 +70,8 @@ export function SettingsPage({
   const [audienceGoal, setAudienceGoal] = useState(profile.audienceGoal);
   const [savedBanner, setSavedBanner] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
 
   // Backup export/import state
   const [importError, setImportError] = useState<string | null>(null);
@@ -170,17 +177,69 @@ export function SettingsPage({
     setImportSuccess('Workspace backup imported and saved locally.');
   };
 
+  const handleSignOutClick = async () => {
+    if (!onSignOut) return;
+    setSignOutError(null);
+    setSigningOut(true);
+    try {
+      const result = await onSignOut();
+      if (!result.ok) {
+        setSignOutError(result.error ?? 'Unable to sign out right now. Please try again.');
+      }
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
   return (
     <div className="space-y-8">
       <p className="text-sm text-[#A3ADBD]">
-        Manage local creator preferences, back up or restore your workspace JSON, test view states, and review the Phase 2 backend architecture plan.
+        Manage your signed-in account, local creator preferences, workspace JSON backups, view states, and the Phase 2 architecture plan.
       </p>
+
+      {/* Authenticated Account */}
+      {(userEmail || onSignOut) && (
+        <section className="rounded-xl border border-[#232833] bg-[#12151B] p-5 sm:p-6 space-y-4">
+          <SectionHeader
+            title="Account & session"
+            description="Authenticated with Supabase Auth. Local workspace data stays in this browser during Phase 2.1."
+          />
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <div className="text-xs text-[#768195]">Signed in as</div>
+              <div className="mt-0.5 truncate font-mono text-sm text-[#F1F3F6]">
+                {userEmail ?? 'Unknown email'}
+              </div>
+            </div>
+            {onSignOut && (
+              <button
+                type="button"
+                onClick={handleSignOutClick}
+                disabled={signingOut}
+                className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-lg border border-[#2F3645] bg-[#171B22] px-4 py-2 text-xs sm:text-sm font-medium text-[#F1F3F6] transition-colors hover:bg-[#1C212A] disabled:opacity-60 cursor-pointer"
+              >
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                {signingOut ? 'Signing out…' : 'Sign out'}
+              </button>
+            )}
+          </div>
+          {signOutError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-lg border border-[#3F2020] bg-[#1A1113] px-4 py-3 text-xs text-[#F87171]"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <p className="leading-relaxed">{signOutError}</p>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Profile Preferences */}
       <section className="rounded-xl border border-[#232833] bg-[#12151B] p-5 sm:p-6">
         <SectionHeader
           title="Creator workspace profile"
-          description="Saved locally in your browser during Phase 1 (no login or backend connected)."
+          description="Saved locally in your browser during Phase 2.1 (not migrated to Supabase yet)."
         />
 
         <form onSubmit={handleSaveProfile} className="mt-5 space-y-4">

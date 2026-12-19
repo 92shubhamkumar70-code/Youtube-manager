@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AuthScreen } from './components/auth/AuthScreen';
 import { AppShell } from './components/layout/AppShell';
 import { NAV_ITEMS } from './components/layout/navigationConfig';
+import { useAuth, type AuthActionResult } from './context/AuthContext';
 import { AgentsPage } from './pages/AgentsPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { CalendarPage } from './pages/CalendarPage';
@@ -37,7 +39,12 @@ function parseHashPage(): PageId {
   return match ? match.id : 'overview';
 }
 
-export default function App() {
+interface AuthenticatedAppProps {
+  userEmail: string | null;
+  onSignOut: () => Promise<AuthActionResult>;
+}
+
+function AuthenticatedApp({ userEmail, onSignOut }: AuthenticatedAppProps) {
   const [initialLoad] = useState(() => loadWorkspaceState());
   const [activePage, setActivePage] = useState<PageId>(() => parseHashPage());
   const [workspace, setWorkspace] = useState<WorkspaceState>(initialLoad.state);
@@ -307,6 +314,7 @@ export default function App() {
       activePage={activePage}
       onNavigate={handleNavigate}
       profile={workspace.profile}
+      userEmail={userEmail}
       headerAction={headerAction}
       storageWarning={storageWarning}
       onDismissStorageWarning={() => setStorageWarning(null)}
@@ -404,6 +412,8 @@ export default function App() {
           profile={workspace.profile}
           workspace={workspace}
           viewState={viewState}
+          userEmail={userEmail}
+          onSignOut={onSignOut}
           onChangeViewState={setViewState}
           onUpdateProfile={handleUpdateProfile}
           onImportWorkspace={handleImportWorkspace}
@@ -411,5 +421,20 @@ export default function App() {
         />
       )}
     </AppShell>
+  );
+}
+
+export default function App() {
+  const { status, user, signOut } = useAuth();
+
+  if (status !== 'authenticated') {
+    return <AuthScreen />;
+  }
+
+  return (
+    <AuthenticatedApp
+      userEmail={user?.email ?? null}
+      onSignOut={signOut}
+    />
   );
 }
