@@ -1,4 +1,5 @@
 import type { WorkspaceState } from '../types/domain';
+import { extractBlockedDemoDbIds } from './cloudWorkspaceActions';
 import {
   classifyRepositoryError,
   loadRemoteWorkspace,
@@ -22,7 +23,10 @@ export interface RemoteWorkspaceSnapshot {
   userId: string;
   source: WorkspaceSource;
   kind: RemoteLoadOutcomeKind;
+  hasRemoteProfile: boolean;
   workspace: WorkspaceState | null;
+  cloudProjectIds: string[];
+  blockedDemoDbIds: string[];
   warnings: RepositoryError[];
   error: RepositoryError | null;
   loadedAt: string | null;
@@ -44,7 +48,10 @@ export function createInitialRemoteSnapshot(userId: string): RemoteWorkspaceSnap
     userId,
     source: 'loading',
     kind: 'loading',
+    hasRemoteProfile: false,
     workspace: null,
+    cloudProjectIds: [],
+    blockedDemoDbIds: [],
     warnings: [],
     error: null,
     loadedAt: null,
@@ -80,7 +87,10 @@ export function resolveRemoteWorkspaceLoad(
       userId,
       source: 'error',
       kind: mapErrorCategoryToKind(result.error.category),
+      hasRemoteProfile: false,
       workspace: null,
+      cloudProjectIds: [],
+      blockedDemoDbIds: [],
       warnings: [],
       error: result.error,
       loadedAt: null,
@@ -89,13 +99,21 @@ export function resolveRemoteWorkspaceLoad(
 
   const remote = result.data;
   const warnings = [...remote.warnings];
+  const blockedDemoDbIds = extractBlockedDemoDbIds(remote.idMaps.projects);
+  const blockedDemoSet = new Set(blockedDemoDbIds);
+  const cloudProjectIds = remote.projects
+    .map((p) => p.id)
+    .filter((id) => !blockedDemoSet.has(id));
 
   if (!remote.hasAnyRemoteData) {
     return {
       userId,
       source: 'local',
       kind: 'remote_empty',
+      hasRemoteProfile: false,
       workspace: null,
+      cloudProjectIds: [],
+      blockedDemoDbIds,
       warnings,
       error: null,
       loadedAt: nowIso,
@@ -134,7 +152,10 @@ export function resolveRemoteWorkspaceLoad(
     userId,
     source: 'remote',
     kind: 'remote_populated',
+    hasRemoteProfile: remote.hasRemoteProfile,
     workspace: mergedWorkspace,
+    cloudProjectIds,
+    blockedDemoDbIds,
     warnings,
     error: null,
     loadedAt: nowIso,
@@ -209,11 +230,11 @@ export function getRemoteBannerContent(
     if (warningDetails.length > 0) {
       return {
         tone: 'warning',
-        title: `Cloud workspace loaded (read-only) with ${warningDetails.length} validation ${
+        title: `Cloud workspace loaded with ${warningDetails.length} validation ${
           warningDetails.length === 1 ? 'warning' : 'warnings'
         }`,
         description:
-          'Some cloud records could not be displayed and were skipped. Local browser storage remains untouched, and cloud writes are not enabled yet.',
+          'Profile and user-created projects sync to Supabase on explicit save. Research briefs and learning notes remain read-only until later phases. Local browser storage is preserved.',
         showRetry: true,
         retryLabel: 'Refresh cloud',
         warningDetails,
@@ -222,9 +243,9 @@ export function getRemoteBannerContent(
 
     return {
       tone: 'info',
-      title: 'Viewing cloud workspace (read-only)',
+      title: 'Cloud workspace connected',
       description:
-        'Loaded from Supabase. Cloud writes are not enabled yet in Phase 2.2C1; your local browser backup remains untouched.',
+        'Profile and user-created projects save to Supabase on explicit actions. Demo records and local backups stay untouched.',
       showRetry: true,
       retryLabel: 'Refresh cloud',
       warningDetails: [],
@@ -240,8 +261,8 @@ export function getRemoteBannerContent(
           : 'Cloud workspace is empty — showing local workspace',
       description:
         warningDetails.length > 0
-          ? 'Your saved local workspace is preserved untouched. Review the cloud validation warnings below before importing anything.'
-          : 'No records exist in Supabase for this account yet. Your local browser data was not overwritten or imported automatically.',
+          ? 'Your saved local workspace is preserved untouched. Review the cloud validation warnings below before creating or importing anything.'
+          : 'No cloud records exist yet for this account. Your local browser data is preserved; saving your profile or creating a new video draft will write only that record to Supabase without uploading demo data.',
       showRetry: true,
       retryLabel: 'Check again',
       warningDetails,

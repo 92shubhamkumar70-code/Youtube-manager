@@ -1,10 +1,19 @@
-import { CheckSquare, ChevronRight, Square } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  CheckSquare,
+  ChevronRight,
+  Loader2,
+  RefreshCw,
+  Square,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { DataStateBoundary } from '../components/ui/DataStateBoundary';
 import { DemoNotice } from '../components/ui/DemoNotice';
 import { Drawer } from '../components/ui/Drawer';
 import { MediaThumb } from '../components/ui/MediaThumb';
 import { SectionHeader } from '../components/ui/SectionHeader';
+import type { UiMutationResult } from '../services/cloudWorkspaceActions';
 import type { ContentProject, DataViewState } from '../types/domain';
 import { formatMonthDay } from '../utils/format';
 
@@ -12,7 +21,7 @@ interface PublishingPageProps {
   projects: ContentProject[];
   viewState: DataViewState;
   onResetViewState: () => void;
-  onUpdateProject: (project: ContentProject) => void;
+  onUpdateProject: (project: ContentProject) => Promise<UiMutationResult>;
 }
 
 export function PublishingPage({
@@ -22,6 +31,19 @@ export function PublishingPage({
   onUpdateProject,
 }: PublishingPageProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>(
+    'idle',
+  );
+  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [pendingUpdate, setPendingUpdate] = useState<ContentProject | null>(null);
+
+  useEffect(() => {
+    setSaveStatus('idle');
+    setSaveMessage(null);
+    setSaveError(null);
+    setPendingUpdate(null);
+  }, [selectedId]);
 
   const queue = useMemo(() => {
     return [...projects].sort((a, b) => {
@@ -39,8 +61,26 @@ export function PublishingPage({
     [projects, selectedId],
   );
 
+  const runUpdate = async (updated: ContentProject) => {
+    setSaveStatus('saving');
+    setSaveMessage(null);
+    setSaveError(null);
+    setPendingUpdate(updated);
+    const result = await onUpdateProject(updated);
+    if (!result.ok) {
+      if (result.stale) return;
+      setSaveStatus('error');
+      setSaveError(`(${result.error.category}) ${result.error.message}`);
+      return;
+    }
+    setPendingUpdate(null);
+    setSaveStatus('saved');
+    setSaveMessage(result.message);
+  };
+
   const togglePublishItem = (project: ContentProject, itemId: string) => {
-    onUpdateProject({
+    if (saveStatus === 'saving') return;
+    void runUpdate({
       ...project,
       publishChecklist: project.publishChecklist.map((item) =>
         item.id === itemId ? { ...item, done: !item.done } : item,
@@ -165,16 +205,54 @@ export function PublishingPage({
         {activeProject && (
           <div className="space-y-6">
             <div>
-              <h3 className="text-xs font-medium text-[#A3ADBD]">
-                Pre-flight checklist (saved locally)
-              </h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-medium text-[#A3ADBD]">
+                  Pre-flight checklist
+                </h3>
+                {saveStatus === 'saving' && (
+                  <span className="inline-flex items-center gap-1 text-[11px] text-[#A3ADBD]">
+                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                    Saving…
+                  </span>
+                )}
+                {saveStatus === 'saved' && saveMessage && (
+                  <span role="status" className="inline-flex items-center gap-1 text-[11px] text-[#34D399]">
+                    <Check className="h-3 w-3" aria-hidden="true" />
+                    {saveMessage}
+                  </span>
+                )}
+              </div>
+              {saveStatus === 'error' && saveError && (
+                <div
+                  role="alert"
+                  className="mt-2 flex flex-col gap-2 rounded-lg border border-[#3F2020] bg-[#1A1113] px-3 py-2.5 text-xs text-[#F87171] sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex items-start gap-2 min-w-0">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="leading-relaxed">
+                      Update failed — previous state preserved. {saveError}
+                    </span>
+                  </div>
+                  {pendingUpdate && (
+                    <button
+                      type="button"
+                      onClick={() => void runUpdate(pendingUpdate)}
+                      className="inline-flex min-h-[34px] shrink-0 items-center justify-center gap-1 rounded-md border border-[#2F3645] bg-[#171B22] px-2.5 py-1 text-xs font-medium text-[#F1F3F6] hover:bg-[#1C212A] cursor-pointer"
+                    >
+                      <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                      Retry
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="mt-2 divide-y divide-[#1E232D] rounded-lg border border-[#232833] bg-[#12151B]">
                 {activeProject.publishChecklist.map((item) => (
                   <button
                     key={item.id}
                     type="button"
+                    disabled={saveStatus === 'saving'}
                     onClick={() => togglePublishItem(activeProject, item.id)}
-                    className="flex w-full min-h-[44px] items-center gap-3 px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-[#171B22] cursor-pointer"
+                    className="flex w-full min-h-[44px] items-center gap-3 px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-[#171B22] disabled:opacity-60 cursor-pointer"
                   >
                     {item.done ? (
                       <CheckSquare className="h-4 w-4 shrink-0 text-[#34D399]" aria-hidden="true" />

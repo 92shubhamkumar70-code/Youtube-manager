@@ -1,9 +1,19 @@
-import { AlertCircle, Check, Download, LogOut, RotateCcw, Upload } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  Download,
+  Loader2,
+  LogOut,
+  RefreshCw,
+  RotateCcw,
+  Upload,
+} from 'lucide-react';
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Avatar } from '../components/ui/Avatar';
 import { SectionHeader } from '../components/ui/SectionHeader';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
 import type { AuthActionResult } from '../context/AuthContext';
+import type { UiMutationResult } from '../services/cloudWorkspaceActions';
 import {
   exportWorkspaceJson,
   FUTURE_BACKEND_SCHEMA,
@@ -19,7 +29,7 @@ interface SettingsPageProps {
   userEmail?: string | null;
   onSignOut?: () => Promise<AuthActionResult>;
   onChangeViewState: (state: DataViewState) => void;
-  onUpdateProfile: (profile: CreatorProfile) => void;
+  onUpdateProfile: (profile: CreatorProfile) => Promise<UiMutationResult>;
   onImportWorkspace: (state: WorkspaceState) => void;
   onResetAllDemoData: () => void;
 }
@@ -68,7 +78,11 @@ export function SettingsPage({
   const [niche, setNiche] = useState(profile.niche);
   const [weeklyTarget, setWeeklyTarget] = useState(profile.weeklyTarget);
   const [audienceGoal, setAudienceGoal] = useState(profile.audienceGoal);
-  const [savedBanner, setSavedBanner] = useState(false);
+  const [profileSaveStatus, setProfileSaveStatus] = useState<
+    'idle' | 'saving' | 'saved' | 'error'
+  >('idle');
+  const [profileSaveMessage, setProfileSaveMessage] = useState<string | null>(null);
+  const [profileSaveError, setProfileSaveError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
@@ -102,24 +116,52 @@ export function SettingsPage({
     };
   }, []);
 
-  const handleSaveProfile = (e: FormEvent) => {
-    e.preventDefault();
-    onUpdateProfile({
+  const submitProfileSave = async () => {
+    const trimmedName = displayName.trim();
+    if (!trimmedName) {
+      setProfileSaveStatus('error');
+      setProfileSaveMessage(null);
+      setProfileSaveError('Creator display name cannot be empty.');
+      return;
+    }
+
+    setProfileSaveStatus('saving');
+    setProfileSaveMessage(null);
+    setProfileSaveError(null);
+
+    const nextProfile: CreatorProfile = {
       ...profile,
-      displayName: displayName.trim() || profile.displayName,
-      handle: handle.trim() || profile.handle,
-      niche: niche.trim() || profile.niche,
-      weeklyTarget: weeklyTarget.trim() || profile.weeklyTarget,
-      audienceGoal: audienceGoal.trim() || profile.audienceGoal,
-    });
-    setSavedBanner(true);
+      displayName: trimmedName,
+      handle: handle.trim(),
+      niche: niche.trim(),
+      weeklyTarget: weeklyTarget.trim(),
+      audienceGoal: audienceGoal.trim(),
+    };
+
+    const result = await onUpdateProfile(nextProfile);
+    if (!result.ok) {
+      if (result.stale) return;
+      setProfileSaveStatus('error');
+      setProfileSaveError(
+        `(${result.error.category}) ${result.error.message}`,
+      );
+      return;
+    }
+
+    setProfileSaveStatus('saved');
+    setProfileSaveMessage(result.message);
     if (savedTimerRef.current !== null) {
       window.clearTimeout(savedTimerRef.current);
     }
     savedTimerRef.current = window.setTimeout(() => {
-      setSavedBanner(false);
+      setProfileSaveStatus((curr) => (curr === 'saved' ? 'idle' : curr));
       savedTimerRef.current = null;
-    }, 2600);
+    }, 3200);
+  };
+
+  const handleSaveProfile = (e: FormEvent) => {
+    e.preventDefault();
+    void submitProfileSave();
   };
 
   const handleExportJson = () => {
@@ -239,7 +281,7 @@ export function SettingsPage({
       <section className="rounded-xl border border-[#232833] bg-[#12151B] p-5 sm:p-6">
         <SectionHeader
           title="Creator workspace profile"
-          description="Saved locally in your browser during Phase 2.1 (not migrated to Supabase yet)."
+          description="Saves to your Supabase creator profile only when you click Save preferences. Existing local browser backups remain untouched."
         />
 
         <form onSubmit={handleSaveProfile} className="mt-5 space-y-4">
@@ -320,17 +362,43 @@ export function SettingsPage({
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <button
               type="submit"
-              className="min-h-[42px] rounded-lg bg-[#F1F3F6] px-5 py-2 text-sm font-medium text-[#0B0D10] hover:bg-white cursor-pointer"
+              disabled={profileSaveStatus === 'saving'}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-[#F1F3F6] px-5 py-2 text-sm font-medium text-[#0B0D10] hover:bg-white disabled:opacity-60 cursor-pointer"
             >
-              Save preferences
+              {profileSaveStatus === 'saving' && (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              )}
+              {profileSaveStatus === 'saving' ? 'Saving…' : 'Save preferences'}
             </button>
-            {savedBanner && (
-              <span className="inline-flex items-center gap-1.5 text-xs text-[#34D399]">
+            {profileSaveStatus === 'saved' && (
+              <span role="status" className="inline-flex items-center gap-1.5 text-xs text-[#34D399]">
                 <Check className="h-4 w-4" aria-hidden="true" />
-                Saved locally
+                {profileSaveMessage ?? 'Saved to Supabase'}
               </span>
             )}
           </div>
+
+          {profileSaveStatus === 'error' && profileSaveError && (
+            <div
+              role="alert"
+              className="flex flex-col gap-3 rounded-lg border border-[#3F2020] bg-[#1A1113] px-4 py-3 text-xs text-[#F87171] sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <p className="leading-relaxed">
+                  Profile save failed — previous saved state preserved. {profileSaveError}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void submitProfileSave()}
+                className="inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[#2F3645] bg-[#171B22] px-3 py-1.5 text-xs font-medium text-[#F1F3F6] hover:bg-[#1C212A] cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Retry
+              </button>
+            </div>
+          )}
         </form>
       </section>
 

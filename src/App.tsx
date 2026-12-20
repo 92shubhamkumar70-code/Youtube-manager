@@ -1,4 +1,4 @@
-import { AlertCircle, AlertTriangle, Cloud, Loader2, RefreshCw } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Check, Cloud, Loader2, RefreshCw, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthScreen } from './components/auth/AuthScreen';
 import { AppShell } from './components/layout/AppShell';
@@ -14,6 +14,10 @@ import { ResearchPage } from './pages/ResearchPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StrategyPage } from './pages/StrategyPage';
 import { StudioPage } from './pages/StudioPage';
+import {
+  defaultCloudWorkspaceActions,
+  type UiMutationResult,
+} from './services/cloudWorkspaceActions';
 import {
   createInitialRemoteSnapshot,
   executeRemoteWorkspaceLoad,
@@ -47,6 +51,12 @@ function parseHashPage(): PageId {
   return match ? match.id : 'overview';
 }
 
+interface SyncNotice {
+  tone: 'success' | 'error' | 'info';
+  message: string;
+  retry?: () => void;
+}
+
 interface AuthenticatedAppProps {
   userId: string;
   userEmail: string | null;
@@ -65,25 +75,44 @@ function AuthenticatedApp({ userId, userEmail, onSignOut }: AuthenticatedAppProp
   const [storageWarning, setStorageWarning] = useState<string | null>(
     initialLoad.warning,
   );
+  const [syncNotice, setSyncNotice] = useState<SyncNotice | null>(null);
   const [viewState, setViewState] = useState<DataViewState>('populated');
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
 
-  // Refs prevent accidental LocalStorage overwrites and drop stale async loads.
+  // Refs prevent accidental LocalStorage overwrites and drop stale async results.
   const preserveRawRef = useRef<boolean>(initialLoad.preserveRawStorage);
   const localWorkspaceRef = useRef<WorkspaceState>(initialLoad.state);
   const remoteSnapshotRef = useRef<RemoteWorkspaceSnapshot>(remoteSnapshot);
   const loadSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const activeUserIdRef = useRef(userId);
 
   localWorkspaceRef.current = localWorkspace;
   remoteSnapshotRef.current = remoteSnapshot;
+  activeUserIdRef.current = userId;
 
-  // Read-only Phase 2.2C1 cloud workspace load (never writes to Supabase or LocalStorage).
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const isWriteStale = useCallback(
+    (capturedUserId: string) =>
+      !mountedRef.current || activeUserIdRef.current !== capturedUserId,
+    [],
+  );
+
+  // Phase 2.2C1: Read-only remote workspace load on startup / account switch / retry.
+  // Never writes profile or demo data to Supabase on mount.
   useEffect(() => {
     const seq = ++loadSeqRef.current;
     let active = true;
     const isStale = () => !active || loadSeqRef.current !== seq;
 
     setRemoteSnapshot(createInitialRemoteSnapshot(userId));
+    setSyncNotice(null);
 
     (async () => {
       const nextSnapshot = await executeRemoteWorkspaceLoad({
@@ -93,7 +122,6 @@ function AuthenticatedApp({ userId, userEmail, onSignOut }: AuthenticatedAppProp
       });
       if (!nextSnapshot || isStale()) return;
       setRemoteSnapshot(nextSnapshot);
-      // Clear any selected project ID from a previous view source when switching.
       setSelectedProjectId(null);
     })();
 
@@ -106,8 +134,9 @@ function AuthenticatedApp({ userId, userEmail, onSignOut }: AuthenticatedAppProp
     setRemoteReloadAttempt((n) => n + 1);
   }, []);
 
-  // Persist LocalStorage ONLY on explicit local user edits while NOT viewing remote data
-  // and NOT during loading/account-switching.
+  // Persist LocalStorage ONLY on explicit local-only mutations (never on mount,
+  // never during remote loading, never during account switching, and never overwriting
+  // the user's Phase 1 backup with remote cloud state).
   useEffect(() => {
     if (localMutationVersion === 0) return;
     if (!shouldPersistLocalWorkspace(remoteSnapshotRef.current, preserveRawRef.current)) {
@@ -129,9 +158,8 @@ function AuthenticatedApp({ userId, userEmail, onSignOut }: AuthenticatedAppProp
       ? remoteSnapshot.workspace
       : localWorkspace;
 
-  // Applies user edits strictly in-memory when viewing read-only remote data,
-  // or updates localWorkspace + marks explicit local mutation when viewing local data.
-  const applyWorkspaceMutation = useCallback(
+  // Non-profile/non-project mutations stay local/in-memory in Phase 2.2C2A.
+  const applyLocalOnlyWorkspaceMutation = useCallback(
     (updater: (prev: WorkspaceState) => WorkspaceState) => {
       const snap = remoteSnapshotRef.current;
       if (snap.userId === userId && snap.source === 'remote' && snap.workspace) {
@@ -179,81 +207,283 @@ function AuthenticatedApp({ userId, userEmail, onSignOut }: AuthenticatedAppProp
     [handleNavigate],
   );
 
+  // =========================================================================
+  // Phase 2.2C2A: Explicit Supabase Profile CRUD (never fires on mount)
+  // =========================================================================
   const handleUpdateProfile = useCallback(
-    (profile: CreatorProfile) => {
-      applyWorkspaceMutation((prev) => ({ ...prev, profile }));
+    async (profile: CreatorProfile): Promise<UiMutationResult> => {
+      const capturedUserId = userId;
+      const res = await defaultCloudWorkspaceActions.saveProfile({
+        userId: capturedUserId,
+        profile,
+        isStale: () => isWriteStale(capturedUserId),
+      });
+
+      if (!res.ok) {
+        if ('stale' in res) {
+          return {
+            ok: false,
+            stale: true,
+            error: { category: 'auth', message: 'Account changed while saving.' },
+          };
+        }
+        return { ok: false, error: res.error };
+      }
+
+      // Confirmed by Supabase — update in-memory state only (never clobber LocalStorage backup).
+      setRemoteSnapshot((current) => {
+        if (current.userId !== capturedUserId) return current;
+        const baseWorkspace = current.workspace ?? {
+          ...localWorkspaceRef.current,
+          profile: res.profile,
+          // Do NOT mark bundled demo projects as cloud records; keep only confirmed remote projects.
+          projects: [],
+        };
+        return {
+          ...current,
+          source: 'remote',
+          kind: 'remote_populated',
+          hasRemoteProfile: true,
+          workspace: {
+            ...baseWorkspace,
+            profile: res.profile,
+          },
+          error: null,
+          loadedAt: new Date().toISOString(),
+        };
+      });
+
+      return {
+        ok: true,
+        savedTo: 'cloud',
+        message: 'Saved to Supabase',
+      };
     },
-    [applyWorkspaceMutation],
+    [userId, isWriteStale],
   );
 
-  const handleUpdateProject = useCallback(
-    (updated: ContentProject) => {
-      applyWorkspaceMutation((prev) => ({
-        ...prev,
-        projects: prev.projects.map((p) => (p.id === updated.id ? updated : p)),
-      }));
-    },
-    [applyWorkspaceMutation],
-  );
-
-  const handleAddProject = useCallback(
-    (project: Omit<ContentProject, 'id' | 'isLocalDraft'>) => {
-      const created: ContentProject = {
+  // =========================================================================
+  // Phase 2.2C2A: Explicit Supabase CRUD for user-created ContentProjects only
+  // =========================================================================
+  const handleCreateUserProject = useCallback(
+    async (
+      project: Omit<ContentProject, 'id' | 'isLocalDraft'>,
+      options?: { navigateToStudio?: boolean },
+    ): Promise<UiMutationResult> => {
+      const capturedUserId = userId;
+      const draft: ContentProject = {
         ...project,
         id: generateId('prj'),
         isLocalDraft: true,
       };
-      applyWorkspaceMutation((prev) => ({
-        ...prev,
-        projects: [created, ...prev.projects],
-      }));
-      setSelectedProjectId(created.id);
+
+      const res = await defaultCloudWorkspaceActions.createUserProject({
+        userId: capturedUserId,
+        project: draft,
+        isStale: () => isWriteStale(capturedUserId),
+      });
+
+      if (!res.ok) {
+        if ('stale' in res) {
+          return {
+            ok: false,
+            stale: true,
+            error: { category: 'auth', message: 'Account changed while saving.' },
+          };
+        }
+        return { ok: false, error: res.error };
+      }
+
+      const savedProject = res.record.data;
+      const dbId = res.record.dbId;
+
+      setRemoteSnapshot((current) => {
+        if (current.userId !== capturedUserId) return current;
+        const baseWorkspace = current.workspace ?? {
+          ...localWorkspaceRef.current,
+          // Preserve local fallback profile/briefs/notes in memory without uploading demo projects.
+          projects: [],
+        };
+        const nextCloudIds = current.cloudProjectIds.includes(dbId)
+          ? current.cloudProjectIds
+          : [...current.cloudProjectIds, dbId];
+        return {
+          ...current,
+          source: 'remote',
+          kind: 'remote_populated',
+          cloudProjectIds: nextCloudIds,
+          workspace: {
+            ...baseWorkspace,
+            projects: [savedProject, ...baseWorkspace.projects],
+          },
+          error: null,
+          loadedAt: new Date().toISOString(),
+        };
+      });
+
+      setSelectedProjectId(savedProject.id);
+      if (options?.navigateToStudio) {
+        handleNavigate('studio');
+      }
+
+      return {
+        ok: true,
+        savedTo: 'cloud',
+        message: 'Saved to Supabase',
+        recordId: savedProject.id,
+      };
     },
-    [applyWorkspaceMutation],
+    [userId, isWriteStale, handleNavigate],
+  );
+
+  const handleAddProject = useCallback(
+    (project: Omit<ContentProject, 'id' | 'isLocalDraft'>) =>
+      handleCreateUserProject(project),
+    [handleCreateUserProject],
+  );
+
+  const handleUpdateProject = useCallback(
+    async (updated: ContentProject): Promise<UiMutationResult> => {
+      const capturedUserId = userId;
+      const snap = remoteSnapshotRef.current;
+      const cloudProjectIds = new Set(snap.userId === capturedUserId ? snap.cloudProjectIds : []);
+      const blockedDemoDbIds = new Set(
+        snap.userId === capturedUserId ? snap.blockedDemoDbIds : [],
+      );
+
+      const res = await defaultCloudWorkspaceActions.updateUserProject({
+        userId: capturedUserId,
+        project: updated,
+        cloudProjectIds,
+        blockedDemoDbIds,
+        isStale: () => isWriteStale(capturedUserId),
+      });
+
+      if (!res.ok) {
+        if ('stale' in res) {
+          return {
+            ok: false,
+            stale: true,
+            error: { category: 'auth', message: 'Account changed while saving.' },
+          };
+        }
+        return { ok: false, error: res.error };
+      }
+
+      if (res.mode === 'local_only') {
+        applyLocalOnlyWorkspaceMutation((prev) => ({
+          ...prev,
+          projects: prev.projects.map((p) => (p.id === updated.id ? updated : p)),
+        }));
+        return {
+          ok: true,
+          savedTo: 'local',
+          message:
+            res.reason === 'demo'
+              ? 'Demo project updated locally only (not sent to Supabase)'
+              : 'Local draft updated locally only (not uploaded)',
+          recordId: updated.id,
+        };
+      }
+
+      const confirmed = res.record.data;
+      setRemoteSnapshot((current) => {
+        if (current.userId !== capturedUserId || !current.workspace) return current;
+        return {
+          ...current,
+          workspace: {
+            ...current.workspace,
+            projects: current.workspace.projects.map((p) =>
+              p.id === confirmed.id ? confirmed : p,
+            ),
+          },
+        };
+      });
+
+      return {
+        ok: true,
+        savedTo: 'cloud',
+        message: 'Saved to Supabase',
+        recordId: confirmed.id,
+      };
+    },
+    [userId, isWriteStale, applyLocalOnlyWorkspaceMutation],
   );
 
   const handleDeleteProject = useCallback(
-    (projectId: string) => {
-      applyWorkspaceMutation((prev) => ({
-        ...prev,
-        projects: prev.projects.filter((p) => p.id !== projectId),
-      }));
+    async (projectId: string): Promise<UiMutationResult> => {
+      const capturedUserId = userId;
+      const snap = remoteSnapshotRef.current;
+      const cloudProjectIds = new Set(snap.userId === capturedUserId ? snap.cloudProjectIds : []);
+      const blockedDemoDbIds = new Set(
+        snap.userId === capturedUserId ? snap.blockedDemoDbIds : [],
+      );
+
+      const res = await defaultCloudWorkspaceActions.deleteUserProject({
+        userId: capturedUserId,
+        projectId,
+        cloudProjectIds,
+        blockedDemoDbIds,
+        isStale: () => isWriteStale(capturedUserId),
+      });
+
+      if (!res.ok) {
+        if ('stale' in res) {
+          return {
+            ok: false,
+            stale: true,
+            error: { category: 'auth', message: 'Account changed while deleting.' },
+          };
+        }
+        return { ok: false, error: res.error };
+      }
+
+      if (res.mode === 'local_only') {
+        applyLocalOnlyWorkspaceMutation((prev) => ({
+          ...prev,
+          projects: prev.projects.filter((p) => p.id !== projectId),
+        }));
+        setSelectedProjectId((current) => (current === projectId ? null : current));
+        return {
+          ok: true,
+          savedTo: 'local',
+          message:
+            res.reason === 'demo'
+              ? 'Demo project removed locally only'
+              : 'Local draft removed locally only',
+          recordId: projectId,
+        };
+      }
+
+      setRemoteSnapshot((current) => {
+        if (current.userId !== capturedUserId || !current.workspace) return current;
+        return {
+          ...current,
+          cloudProjectIds: current.cloudProjectIds.filter((id) => id !== projectId && id !== res.deletedId),
+          workspace: {
+            ...current.workspace,
+            projects: current.workspace.projects.filter(
+              (p) => p.id !== projectId && p.id !== res.deletedId,
+            ),
+          },
+        };
+      });
       setSelectedProjectId((current) => (current === projectId ? null : current));
-    },
-    [applyWorkspaceMutation],
-  );
 
-  const handleAddBrief = useCallback(
-    (brief: Omit<ResearchBrief, 'id' | 'savedAt' | 'isLocalDraft'>) => {
-      const todayIso = new Date().toISOString().slice(0, 10);
-      const created: ResearchBrief = {
-        ...brief,
-        id: generateId('res'),
-        savedAt: todayIso,
-        isLocalDraft: true,
+      return {
+        ok: true,
+        savedTo: 'cloud',
+        message: 'Deleted from Supabase',
+        recordId: res.deletedId,
       };
-      applyWorkspaceMutation((prev) => ({
-        ...prev,
-        researchBriefs: [created, ...prev.researchBriefs],
-      }));
     },
-    [applyWorkspaceMutation],
+    [userId, isWriteStale, applyLocalOnlyWorkspaceMutation],
   );
 
-  const handleDeleteBrief = useCallback(
-    (briefId: string) => {
-      applyWorkspaceMutation((prev) => ({
-        ...prev,
-        researchBriefs: prev.researchBriefs.filter((b) => b.id !== briefId),
-      }));
-    },
-    [applyWorkspaceMutation],
-  );
-
+  // Brief promotion creates a real user-created project in Supabase (never demo data).
   const handlePromoteBriefToStudio = useCallback(
     (brief: ResearchBrief) => {
-      const created: ContentProject = {
-        id: generateId('prj'),
+      const payload: Omit<ContentProject, 'id' | 'isLocalDraft'> = {
         title: brief.title,
         alternateTitle: '',
         format: brief.category === 'Shorts' ? 'Short' : 'Long-form',
@@ -282,28 +512,71 @@ function AuthenticatedApp({ userId, userEmail, onSignOut }: AuthenticatedAppProp
           'Record A-roll & demo clips',
         ]),
         publishChecklist: createDefaultPublishChecklist(),
+      };
+
+      const runPromote = async () => {
+        setSyncNotice({ tone: 'info', message: 'Creating cloud project from research brief…' });
+        const result = await handleCreateUserProject(payload, {
+          navigateToStudio: true,
+        });
+        if (!result.ok) {
+          if (result.stale) return;
+          setSyncNotice({
+            tone: 'error',
+            message: `Could not create cloud project (${result.error.category}): ${result.error.message}`,
+            retry: () => void runPromote(),
+          });
+          return;
+        }
+        setSyncNotice({
+          tone: 'success',
+          message: 'Project created in Supabase from research brief.',
+        });
+      };
+
+      void runPromote();
+    },
+    [handleCreateUserProject],
+  );
+
+  // Briefs, milestones, notes, and agent plans remain untouched (outside Phase 2.2C2A scope).
+  const handleAddBrief = useCallback(
+    (brief: Omit<ResearchBrief, 'id' | 'savedAt' | 'isLocalDraft'>) => {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const created: ResearchBrief = {
+        ...brief,
+        id: generateId('res'),
+        savedAt: todayIso,
         isLocalDraft: true,
       };
-      applyWorkspaceMutation((prev) => ({
+      applyLocalOnlyWorkspaceMutation((prev) => ({
         ...prev,
-        projects: [created, ...prev.projects],
+        researchBriefs: [created, ...prev.researchBriefs],
       }));
-      setSelectedProjectId(created.id);
-      handleNavigate('studio');
     },
-    [applyWorkspaceMutation, handleNavigate],
+    [applyLocalOnlyWorkspaceMutation],
+  );
+
+  const handleDeleteBrief = useCallback(
+    (briefId: string) => {
+      applyLocalOnlyWorkspaceMutation((prev) => ({
+        ...prev,
+        researchBriefs: prev.researchBriefs.filter((b) => b.id !== briefId),
+      }));
+    },
+    [applyLocalOnlyWorkspaceMutation],
   );
 
   const handleToggleMilestone = useCallback(
     (milestoneId: string) => {
-      applyWorkspaceMutation((prev) => ({
+      applyLocalOnlyWorkspaceMutation((prev) => ({
         ...prev,
         milestones: prev.milestones.map((m) =>
           m.id === milestoneId ? { ...m, done: !m.done } : m,
         ),
       }));
     },
-    [applyWorkspaceMutation],
+    [applyLocalOnlyWorkspaceMutation],
   );
 
   const handleAddLearningNote = useCallback(
@@ -315,27 +588,27 @@ function AuthenticatedApp({ userId, userEmail, onSignOut }: AuthenticatedAppProp
         createdAt: todayIso,
         isLocalDraft: true,
       };
-      applyWorkspaceMutation((prev) => ({
+      applyLocalOnlyWorkspaceMutation((prev) => ({
         ...prev,
         learningNotes: [created, ...prev.learningNotes],
       }));
     },
-    [applyWorkspaceMutation],
+    [applyLocalOnlyWorkspaceMutation],
   );
 
   const handleDeleteLearningNote = useCallback(
     (noteId: string) => {
-      applyWorkspaceMutation((prev) => ({
+      applyLocalOnlyWorkspaceMutation((prev) => ({
         ...prev,
         learningNotes: prev.learningNotes.filter((n) => n.id !== noteId),
       }));
     },
-    [applyWorkspaceMutation],
+    [applyLocalOnlyWorkspaceMutation],
   );
 
   const handleToggleAgentPlan = useCallback(
     (agentId: string) => {
-      applyWorkspaceMutation((prev) => ({
+      applyLocalOnlyWorkspaceMutation((prev) => ({
         ...prev,
         agentPlans: {
           ...prev.agentPlans,
@@ -343,7 +616,7 @@ function AuthenticatedApp({ userId, userEmail, onSignOut }: AuthenticatedAppProp
         },
       }));
     },
-    [applyWorkspaceMutation],
+    [applyLocalOnlyWorkspaceMutation],
   );
 
   const handleImportWorkspace = useCallback(
@@ -351,7 +624,7 @@ function AuthenticatedApp({ userId, userEmail, onSignOut }: AuthenticatedAppProp
       const snap = remoteSnapshotRef.current;
       if (snap.userId === userId && snap.source === 'remote') {
         setStorageWarning(
-          'JSON import is disabled while previewing the read-only cloud workspace so your local browser backup stays untouched.',
+          'JSON import is disabled while connected to your cloud workspace so your local browser backup stays untouched.',
         );
         return;
       }
@@ -369,7 +642,7 @@ function AuthenticatedApp({ userId, userEmail, onSignOut }: AuthenticatedAppProp
     const snap = remoteSnapshotRef.current;
     if (snap.userId === userId && snap.source === 'remote') {
       setStorageWarning(
-        'Resetting demo data is disabled while previewing the read-only cloud workspace so your local browser backup stays untouched.',
+        'Resetting demo data is disabled while connected to your cloud workspace so your local browser backup stays untouched.',
       );
       return;
     }
@@ -387,51 +660,99 @@ function AuthenticatedApp({ userId, userEmail, onSignOut }: AuthenticatedAppProp
     [remoteSnapshot, userId],
   );
 
-  const remoteStatusBanner = bannerContent ? (
-    <div
-      role={bannerContent.tone === 'error' ? 'alert' : 'status'}
-      className={`mb-5 rounded-lg border px-4 py-3 text-xs ${
-        bannerContent.tone === 'error'
-          ? 'border-[#3F2020] bg-[#1A1113] text-[#F87171]'
-          : bannerContent.tone === 'warning'
-          ? 'border-[#4A381C] bg-[#1A1610] text-[#FCD34D]'
-          : 'border-[#232833] bg-[#12151B] text-[#A3ADBD]'
-      }`}
-    >
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex items-start gap-2.5 min-w-0">
-          {bannerContent.tone === 'error' ? (
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          ) : bannerContent.tone === 'warning' ? (
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          ) : (
-            <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-[#768195]" aria-hidden="true" />
-          )}
-          <div className="min-w-0 space-y-1">
-            <div className="font-medium text-[#F1F3F6]">{bannerContent.title}</div>
-            <p className="leading-relaxed">{bannerContent.description}</p>
-            {bannerContent.warningDetails.length > 0 && (
-              <ul className="mt-2 list-disc space-y-1 pl-4 leading-relaxed opacity-95">
-                {bannerContent.warningDetails.map((detail, idx) => (
-                  <li key={idx}>{detail}</li>
-                ))}
-              </ul>
+  const remoteStatusBanner = (
+    <>
+      {syncNotice && (
+        <div
+          role={syncNotice.tone === 'error' ? 'alert' : 'status'}
+          className={`mb-4 flex flex-col gap-3 rounded-lg border px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between ${
+            syncNotice.tone === 'error'
+              ? 'border-[#3F2020] bg-[#1A1113] text-[#F87171]'
+              : syncNotice.tone === 'success'
+              ? 'border-[#1E3A2F] bg-[#0F1B16] text-[#34D399]'
+              : 'border-[#232833] bg-[#12151B] text-[#A3ADBD]'
+          }`}
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            {syncNotice.tone === 'error' ? (
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : syncNotice.tone === 'success' ? (
+              <Check className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+            )}
+            <p className="leading-relaxed">{syncNotice.message}</p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {syncNotice.retry && (
+              <button
+                type="button"
+                onClick={syncNotice.retry}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-[#2F3645] bg-[#171B22] px-2.5 py-1 text-xs font-medium text-[#F1F3F6] hover:bg-[#1C212A] cursor-pointer"
+              >
+                <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                Retry
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSyncNotice(null)}
+              aria-label="Dismiss sync notice"
+              className="flex h-8 w-8 items-center justify-center rounded-md text-current hover:bg-white/10 cursor-pointer"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {bannerContent && (
+        <div
+          role={bannerContent.tone === 'error' ? 'alert' : 'status'}
+          className={`mb-5 rounded-lg border px-4 py-3 text-xs ${
+            bannerContent.tone === 'error'
+              ? 'border-[#3F2020] bg-[#1A1113] text-[#F87171]'
+              : bannerContent.tone === 'warning'
+              ? 'border-[#4A381C] bg-[#1A1610] text-[#FCD34D]'
+              : 'border-[#232833] bg-[#12151B] text-[#A3ADBD]'
+          }`}
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex items-start gap-2.5 min-w-0">
+              {bannerContent.tone === 'error' ? (
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              ) : bannerContent.tone === 'warning' ? (
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-[#768195]" aria-hidden="true" />
+              )}
+              <div className="min-w-0 space-y-1">
+                <div className="font-medium text-[#F1F3F6]">{bannerContent.title}</div>
+                <p className="leading-relaxed">{bannerContent.description}</p>
+                {bannerContent.warningDetails.length > 0 && (
+                  <ul className="mt-2 list-disc space-y-1 pl-4 leading-relaxed opacity-95">
+                    {bannerContent.warningDetails.map((detail, idx) => (
+                      <li key={idx}>{detail}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+            {bannerContent.showRetry && (
+              <button
+                type="button"
+                onClick={handleRetryRemoteLoad}
+                className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[#2F3645] bg-[#171B22] px-3 py-1.5 text-xs font-medium text-[#F1F3F6] transition-colors hover:bg-[#1C212A] whitespace-nowrap cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                {bannerContent.retryLabel}
+              </button>
             )}
           </div>
         </div>
-        {bannerContent.showRetry && (
-          <button
-            type="button"
-            onClick={handleRetryRemoteLoad}
-            className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[#2F3645] bg-[#171B22] px-3 py-1.5 text-xs font-medium text-[#F1F3F6] transition-colors hover:bg-[#1C212A] whitespace-nowrap cursor-pointer"
-          >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            {bannerContent.retryLabel}
-          </button>
-        )}
-      </div>
-    </div>
-  ) : undefined;
+      )}
+    </>
+  );
 
   // Prevent flashing previous user's data or treating an unfinished load as empty.
   if (remoteSnapshot.userId !== userId || remoteSnapshot.source === 'loading') {
@@ -450,7 +771,7 @@ function AuthenticatedApp({ userId, userEmail, onSignOut }: AuthenticatedAppProp
             Loading your workspace…
           </h1>
           <p className="mt-1.5 text-xs leading-relaxed text-[#A3ADBD]">
-            Checking Supabase in read-only mode. Your local browser backup stays untouched.
+            Checking Supabase for your profile and cloud projects. Local browser backups stay untouched.
           </p>
         </div>
       </div>
@@ -520,6 +841,10 @@ function AuthenticatedApp({ userId, userEmail, onSignOut }: AuthenticatedAppProp
       {activePage === 'studio' && (
         <StudioPage
           projects={workspace.projects}
+          cloudProjectIds={remoteSnapshot.userId === userId ? remoteSnapshot.cloudProjectIds : []}
+          blockedDemoDbIds={
+            remoteSnapshot.userId === userId ? remoteSnapshot.blockedDemoDbIds : []
+          }
           viewState={viewState}
           onResetViewState={() => setViewState('populated')}
           selectedProjectId={selectedProjectId}
